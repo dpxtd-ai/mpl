@@ -11,24 +11,28 @@ import { ScheduleSection } from './components/ScheduleSection';
 import { SquadSection } from './components/SquadSection';
 import { TeamHero } from './components/TeamHero';
 import { TeamManagerDrawer, type ManagerTab } from './components/TeamManagerDrawer';
+import { TeamsSection } from './components/TeamsSection';
 import {
   DEFAULT_LIVE_SCORE,
   DEFAULT_MATCHES,
   DEFAULT_PLAYERS,
   DEFAULT_TEAM_PROFILE,
+  DEFAULT_TEAMS,
 } from './data/seedData';
 import {
   subscribeLiveScore,
   subscribeMatches,
   subscribePlayers,
   subscribeTeamProfile,
+  subscribeTeams,
 } from './lib/cricketService';
 import { auth, testConnection } from './lib/firebase';
-import type { LiveScore, MatchFixture, Player, TeamProfile } from './types/cricket';
+import type { LiveScore, MatchFixture, Player, Team, TeamProfile } from './types/cricket';
 
 function CricketApp() {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<TeamProfile>(DEFAULT_TEAM_PROFILE);
+  const [teams, setTeams] = useState<Team[]>(DEFAULT_TEAMS);
   const [players, setPlayers] = useState<Player[]>(DEFAULT_PLAYERS);
   const [matches, setMatches] = useState<MatchFixture[]>(DEFAULT_MATCHES);
   const [liveScore, setLiveScore] = useState<LiveScore>(DEFAULT_LIVE_SCORE);
@@ -36,7 +40,7 @@ function CricketApp() {
 
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
-  const [managerTab, setManagerTab] = useState<ManagerTab>('scorer');
+  const [managerTab, setManagerTab] = useState<ManagerTab>('teams');
 
   useEffect(() => {
     void testConnection();
@@ -52,18 +56,19 @@ function CricketApp() {
       }
     });
 
-    const unsubPlayers = subscribePlayers((list) => {
+    const unsubTeams = subscribeTeams((list) => {
       if (list.length > 0) {
-        setPlayers(list);
+        setTeams(list);
         setIsLiveSynced(true);
       }
     });
 
+    const unsubPlayers = subscribePlayers((list) => {
+      setPlayers(list);
+    });
+
     const unsubMatches = subscribeMatches((list) => {
-      if (list.length > 0) {
-        setMatches(list);
-        setIsLiveSynced(true);
-      }
+      setMatches(list);
     });
 
     const unsubLive = subscribeLiveScore((score) => {
@@ -76,27 +81,53 @@ function CricketApp() {
     return () => {
       unsubAuth();
       unsubProfile();
+      unsubTeams();
       unsubPlayers();
       unsubMatches();
       unsubLive();
     };
   }, []);
 
-  const openManager = (tab: ManagerTab = 'scorer') => {
+  const openManager = (tab: ManagerTab = 'teams') => {
     setManagerTab(tab);
     setManagerOpen(true);
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F8F6] text-[#141E1A]">
-      <Header onOpenManager={() => openManager('scorer')} />
-      <LiveTicker live={liveScore} matches={matches} />
+      <Header onOpenManager={() => openManager('teams')} />
+      <LiveTicker live={liveScore} matches={matches} teams={teams} />
 
       <main className="flex-1">
-        <TeamHero profile={profile} live={liveScore} isLiveSynced={isLiveSynced} />
-        <LiveMatchCenter live={liveScore} isLiveSynced={isLiveSynced} />
-        <SquadSection players={players} onSelectPlayer={setSelectedPlayer} />
-        <ScheduleSection matches={matches} />
+        <TeamHero
+          profile={profile}
+          live={liveScore}
+          teams={teams}
+          players={players}
+          matches={matches}
+          isLiveSynced={isLiveSynced}
+        />
+        <TeamsSection
+          teams={teams}
+          players={players}
+          onSelectPlayer={setSelectedPlayer}
+          onOpenTeamManager={() => openManager('teams')}
+        />
+        <SquadSection
+          players={players}
+          teams={teams}
+          onSelectPlayer={setSelectedPlayer}
+          onOpenRegister={() => openManager('register')}
+        />
+        <ScheduleSection
+          matches={matches}
+          onOpenScheduleManager={() => openManager('schedule')}
+        />
+        <LiveMatchCenter
+          live={liveScore}
+          isLiveSynced={isLiveSynced}
+          onOpenSchedule={() => openManager('schedule')}
+        />
         <ClubHeritage profile={profile} />
       </main>
 
@@ -114,6 +145,7 @@ function CricketApp() {
         initialTab={managerTab}
         onClose={() => setManagerOpen(false)}
         user={user}
+        teams={teams}
         live={liveScore}
         players={players}
         matches={matches}

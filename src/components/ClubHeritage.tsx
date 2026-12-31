@@ -6,11 +6,11 @@ interface ClubHeritageProps {
   profile: TeamProfile;
 }
 
-const HONORS = [
-  { num: '01', title: 'Premier District League Champions', year: '2024' },
-  { num: '02', title: 'County 50-Over Cup Winners', year: '2023' },
-  { num: '03', title: 'Red-Ball Heritage Shield', year: '2021' },
-  { num: '04', title: 'District T20 Floodlight Cup', year: '2019' },
+const WORKFLOW_STEPS = [
+  { num: '01', title: 'Register players with photos & base points', tag: 'Admin' },
+  { num: '02', title: 'Create franchise teams with auction points credit', tag: 'Purse' },
+  { num: '03', title: 'Map auctioned players to winning team (auto-deducts credit)', tag: 'Auction' },
+  { num: '04', title: 'Schedule Overarm & Underarm matches with live scoring', tag: 'Live' },
 ];
 
 export function ClubHeritage({ profile }: ClubHeritageProps) {
@@ -22,10 +22,10 @@ export function ClubHeritage({ profile }: ClubHeritageProps) {
         <div className="lg:col-span-6 flex flex-col justify-between gap-8">
           <div className="space-y-4">
             <p className="text-xs font-medium text-[#4B5B54]">
-              Home Ground & Club Honors
+              Ground & Auction Format
             </p>
             <h2 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[#141E1A]">
-              {profile.homeGround}, {profile.city}
+              {profile.homeGround}
             </h2>
             <blockquote className="text-base text-[#4B5B54] leading-relaxed max-w-[56ch]">
               “{profile.quote}”
@@ -37,7 +37,7 @@ export function ClubHeritage({ profile }: ClubHeritageProps) {
 
           <div className="space-y-6">
             <div className="divide-y divide-[#DCE3DE] border-t border-b border-[#DCE3DE]">
-              {HONORS.map((item) => (
+              {WORKFLOW_STEPS.map((item) => (
                 <div
                   key={item.num}
                   className="py-3.5 flex items-baseline justify-between gap-4 text-sm"
@@ -49,7 +49,7 @@ export function ClubHeritage({ profile }: ClubHeritageProps) {
                     <span className="font-medium text-[#141E1A]">{item.title}</span>
                   </div>
                   <span className="font-mono tabular-nums text-xs text-[#4B5B54]">
-                    {item.year}
+                    {item.tag}
                   </span>
                 </div>
               ))}

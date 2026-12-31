@@ -1,13 +1,14 @@
 import { ArrowRight } from 'lucide-react';
 import { calcRequiredRunRate, calcRunRate, formatOvers } from '../lib/cricketService';
-import type { LiveScore, MatchFixture } from '../types/cricket';
+import type { LiveScore, MatchFixture, Team } from '../types/cricket';
 
 interface LiveTickerProps {
   live: LiveScore;
   matches: MatchFixture[];
+  teams: Team[];
 }
 
-export function LiveTicker({ live, matches }: LiveTickerProps) {
+export function LiveTicker({ live, matches, teams }: LiveTickerProps) {
   const isLive = live.status === 'live';
   const overs = formatOvers(live.legalBalls);
   const crr = calcRunRate(live.runs, live.legalBalls);
@@ -22,18 +23,31 @@ export function LiveTicker({ live, matches }: LiveTickerProps) {
         ? 'Innings Break'
         : live.status === 'stumps'
           ? 'Stumps'
-          : 'Final';
+          : live.status === 'completed'
+            ? 'Final'
+            : 'Standby';
 
-  const items = [
-    `${statusLabel} · ${live.series} (${live.format})`,
-    `${live.battingShort} ${live.runs}/${live.wickets} (${overs} ov)`,
-    live.firstInningsSummary ? live.firstInningsSummary : '',
-    `CRR ${crr}${live.target > 0 ? ` · RRR ${rrr} · Target ${live.target}` : ''}`,
-    `${live.strikerName} ${live.strikerRuns}* (${live.strikerBalls}) & ${live.nonStrikerName} ${live.nonStrikerRuns}* (${live.nonStrikerBalls})`,
-    live.statusNote,
-    lastCompleted ? `Last Result: ${lastCompleted.resultSummary} vs ${lastCompleted.opponentShort}` : '',
-    nextFixture ? `Next Fixture: vs ${nextFixture.opponent} · ${nextFixture.date}` : '',
-  ].filter(Boolean);
+  const items = isLive
+    ? [
+        `${statusLabel} · ${live.series} (${live.format})`,
+        `${live.battingShort} ${live.runs}/${live.wickets} (${overs}/${live.oversLimit} ov)`,
+        live.firstInningsSummary ? live.firstInningsSummary : '',
+        `CRR ${crr}${live.target > 0 ? ` · RRR ${rrr} · Target ${live.target}` : ''}`,
+        `${live.strikerName} ${live.strikerRuns}* (${live.strikerBalls}) & ${live.nonStrikerName} ${live.nonStrikerRuns}* (${live.nonStrikerBalls})`,
+        live.statusNote,
+      ].filter(Boolean)
+    : [
+        `${live.series} · Formats: Overarm & Underarm`,
+        teams.length > 0
+          ? `Teams: ${teams.map((t) => `${t.name} (${t.remainingPoints.toLocaleString()} pts left)`).join(' · ')}`
+          : 'No teams registered yet',
+        nextFixture
+          ? `Next Match: ${nextFixture.teamAName} vs ${nextFixture.teamBName} (${nextFixture.format}) · ${nextFixture.date}`
+          : 'No upcoming fixtures scheduled yet',
+        lastCompleted
+          ? `Last Result: ${lastCompleted.teamAName} vs ${lastCompleted.teamBName} — ${lastCompleted.resultSummary}`
+          : '',
+      ].filter(Boolean);
 
   return (
     <div className="bg-[#0D261C] text-[#F1F5F2] border-b border-[#1D4031]">
@@ -72,7 +86,7 @@ export function LiveTicker({ live, matches }: LiveTickerProps) {
           href="#live"
           className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-[#D9E4DD] hover:text-white whitespace-nowrap shrink-0 transition-colors"
         >
-          <span>Scorecard</span>
+          <span>Live Center</span>
           <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
         </a>
       </div>

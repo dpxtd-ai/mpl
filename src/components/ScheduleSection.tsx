@@ -4,12 +4,13 @@ import type { MatchFixture, MatchFormat, MatchStatus } from '../types/cricket';
 
 interface ScheduleSectionProps {
   matches: MatchFixture[];
+  onOpenScheduleManager: () => void;
 }
 
 type StatusFilter = 'all' | MatchStatus;
 type FormatFilter = 'all' | MatchFormat;
 
-export function ScheduleSection({ matches }: ScheduleSectionProps) {
+export function ScheduleSection({ matches, onOpenScheduleManager }: ScheduleSectionProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -54,12 +55,21 @@ export function ScheduleSection({ matches }: ScheduleSectionProps) {
               Match Schedule
             </h2>
             <p className="text-sm sm:text-base text-[#4B5B54]">
-              Upcoming league fixtures, live matches in progress, and recent results across T20, 50-over, and red-ball calendars.
+              Scheduled Overarm and Underarm matches between registered franchise teams.
             </p>
           </div>
-          <p className="text-xs font-mono tabular-nums text-[#4B5B54] whitespace-nowrap">
-            {filtered.length} of {matches.length} fixtures shown
-          </p>
+          <div className="flex items-center gap-4">
+            <p className="text-xs font-mono tabular-nums text-[#4B5B54] whitespace-nowrap">
+              {filtered.length} of {matches.length} fixtures shown
+            </p>
+            <button
+              type="button"
+              onClick={onOpenScheduleManager}
+              className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Schedule Match
+            </button>
+          </div>
         </div>
 
         {/* Filter Controls */}
@@ -89,7 +99,7 @@ export function ScheduleSection({ matches }: ScheduleSectionProps) {
           </div>
 
           <div className="flex items-center gap-1 p-1 bg-[#EEF2EF] rounded-md self-start sm:self-auto">
-            {(['all', 'T20', 'ODI', 'Test'] as const).map((fmt) => (
+            {(['all', 'Overarm', 'Underarm'] as const).map((fmt) => (
               <button
                 key={fmt}
                 type="button"
@@ -106,9 +116,18 @@ export function ScheduleSection({ matches }: ScheduleSectionProps) {
           </div>
         </div>
 
-        {/* Clean Hairline Ledger */}
+        {/* Fixture Ledger */}
         <div className="border-t border-b border-[#DCE3DE] divide-y divide-[#DCE3DE]">
-          {filtered.length === 0 ? (
+          {matches.length === 0 ? (
+            <div className="py-14 text-center space-y-2">
+              <p className="font-display text-2xl font-bold text-[#141E1A]">
+                No matches scheduled yet
+              </p>
+              <p className="text-sm text-[#4B5B54]">
+                Use Schedule Match to pair any two teams (such as Challengers11 vs Gaodevi11) in Overarm or Underarm format.
+              </p>
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="py-12 text-center text-sm text-[#4B5B54]">
               No fixtures match the selected status and format filters.
             </div>
@@ -133,7 +152,7 @@ export function ScheduleSection({ matches }: ScheduleSectionProps) {
                         <span aria-hidden="true">·</span>
                         <span>{m.format}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{m.isHome ? 'Home' : 'Away'}</span>
+                        <span className="font-mono tabular-nums">{m.overs} ov</span>
                       </div>
                       <p className="inline-flex items-center gap-1.5 text-sm font-mono tabular-nums text-[#141E1A]">
                         <Calendar className="w-3.5 h-3.5 text-[#64756D]" aria-hidden="true" />
@@ -143,7 +162,7 @@ export function ScheduleSection({ matches }: ScheduleSectionProps) {
 
                     <div className="md:col-span-4 space-y-1">
                       <h3 className="font-display text-2xl font-bold tracking-tight text-[#141E1A]">
-                        Crestview XI vs {m.opponent}
+                        {m.teamAName} vs {m.teamBName}
                       </h3>
                       <p className="text-xs text-[#4B5B54]">
                         {m.series} · {m.time}
@@ -151,9 +170,9 @@ export function ScheduleSection({ matches }: ScheduleSectionProps) {
                     </div>
 
                     <div className="md:col-span-4 space-y-1">
-                      {m.homeScore || m.opponentScore ? (
+                      {m.teamAScore || m.teamBScore ? (
                         <p className="font-mono tabular-nums text-sm font-medium text-[#141E1A]">
-                          CVX {m.homeScore || '—'} · {m.opponentShort} {m.opponentScore || '—'}
+                          {m.teamAShort} {m.teamAScore || '—'} · {m.teamBShort} {m.teamBScore || '—'}
                         </p>
                       ) : (
                         <p className="inline-flex items-center gap-1.5 text-sm text-[#4B5B54]">

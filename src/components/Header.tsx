@@ -6,10 +6,10 @@ interface HeaderProps {
 }
 
 const NAV_LINKS = [
-  { label: 'Overview', href: '#overview' },
-  { label: 'Live Center', href: '#live' },
-  { label: 'Squad', href: '#squad' },
+  { label: 'Teams', href: '#teams' },
+  { label: 'Players', href: '#squad' },
   { label: 'Schedule', href: '#schedule' },
+  { label: 'Live Center', href: '#live' },
 ];
 
 export function Header({ onOpenManager }: HeaderProps) {
@@ -18,15 +18,13 @@ export function Header({ onOpenManager }: HeaderProps) {
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-[#DCE3DE]">
       <div className="max-w-[1200px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
-        {/* Zone 1: Single text element wordmark */}
         <a
           href="#overview"
           className="font-display text-2xl font-bold tracking-tight text-[#141E1A] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#124E36]"
         >
-          Crestview XI
+          Crestview League
         </a>
 
-        {/* Zone 2: 4 single-line navigation links */}
         <nav
           aria-label="Primary navigation"
           className="hidden md:flex items-center gap-7 text-sm font-medium text-[#4B5B54]"
@@ -42,14 +40,13 @@ export function Header({ onOpenManager }: HeaderProps) {
           ))}
         </nav>
 
-        {/* Zone 3: 1 primary action */}
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
             onClick={onOpenManager}
             className="hidden md:inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-[#124E36] rounded-md hover:bg-[#0D3C2A] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#124E36]"
           >
-            Manage Team
+            Manage League
           </button>
 
           <button
@@ -83,7 +80,7 @@ export function Header({ onOpenManager }: HeaderProps) {
             }}
             className="mt-2 w-full py-2.5 px-4 text-sm font-medium text-white bg-[#124E36] rounded-md hover:bg-[#0D3C2A] transition-colors whitespace-nowrap cursor-pointer"
           >
-            Manage Team
+            Manage League
           </button>
         </div>
       )}

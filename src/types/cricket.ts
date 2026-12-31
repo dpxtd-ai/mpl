@@ -1,8 +1,8 @@
 export type PlayerRole = 'batter' | 'bowler' | 'all-rounder' | 'wicketkeeper';
-export type FeaturedSlot = 'none' | 'fast-bowler' | 'all-rounder' | 'wicketkeeper';
-export type MatchFormat = 'T20' | 'ODI' | 'Test';
+export type AuctionStatus = 'unsold' | 'sold';
+export type MatchFormat = 'Overarm' | 'Underarm';
 export type MatchStatus = 'upcoming' | 'live' | 'completed';
-export type LiveMatchStatus = 'live' | 'innings-break' | 'stumps' | 'completed';
+export type LiveMatchStatus = 'upcoming' | 'live' | 'innings-break' | 'stumps' | 'completed';
 
 export interface TeamProfile {
   id: string;
@@ -28,6 +28,17 @@ export interface TeamProfile {
   isPublic: boolean;
 }
 
+export interface Team {
+  id: string;
+  name: string;
+  shortCode: string;
+  ownerName: string;
+  totalPoints: number;
+  remainingPoints: number;
+  playersCount: number;
+  isPublic: boolean;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -35,6 +46,12 @@ export interface Player {
   role: PlayerRole;
   battingStyle: string;
   bowlingStyle: string;
+  photoUrl: string;
+  basePoints: number;
+  soldPoints: number;
+  auctionStatus: AuctionStatus;
+  teamId: string;
+  teamName: string;
   matches: number;
   innings: number;
   runs: number;
@@ -49,7 +66,6 @@ export interface Player {
   bestBowling: string;
   catches: number;
   isCaptain: boolean;
-  featuredSlot: FeaturedSlot;
   recentScores: number[];
   bio: string;
   isPublic: boolean;
@@ -57,17 +73,21 @@ export interface Player {
 
 export interface MatchFixture {
   id: string;
-  opponent: string;
-  opponentShort: string;
+  teamAId: string;
+  teamAName: string;
+  teamAShort: string;
+  teamBId: string;
+  teamBName: string;
+  teamBShort: string;
   format: MatchFormat;
+  overs: number;
   date: string;
   time: string;
   venue: string;
-  isHome: boolean;
   status: MatchStatus;
   series: string;
-  homeScore: string;
-  opponentScore: string;
+  teamAScore: string;
+  teamBScore: string;
   resultSummary: string;
   tossSummary: string;
   playerOfMatch: string;
@@ -117,13 +137,14 @@ export interface LiveScore {
 
 export const FIELD_LIMITS = {
   NAME_MAX: 80,
-  SHORT_MAX: 5,
+  SHORT_MAX: 6,
   TAGLINE_MAX: 200,
   VENUE_MAX: 120,
   BIO_MAX: 500,
   QUOTE_MAX: 400,
   RESULT_MAX: 200,
   COMMENTARY_MAX: 240,
+  PHOTO_URL_MAX: 65000,
   RECENT_BALLS_MAX: 12,
   COMMENTARY_LOG_MAX: 12,
   RECENT_SCORES_MAX: 8,

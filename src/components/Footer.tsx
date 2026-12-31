@@ -14,22 +14,22 @@ export function Footer({ clubName, homeGround, city, onOpenDeployGuide }: Footer
             {clubName}
           </p>
           <p className="text-xs text-[#4B5B54]">
-            {homeGround}, {city} · © {new Date().getFullYear()} {clubName} Cricket Club
+            {homeGround}, {city} · © {new Date().getFullYear()} {clubName}
           </p>
         </div>
 
         <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium text-[#4B5B54]">
-          <a href="#overview" className="hover:text-[#141E1A] transition-colors whitespace-nowrap">
-            Overview
-          </a>
-          <a href="#live" className="hover:text-[#141E1A] transition-colors whitespace-nowrap">
-            Live Center
+          <a href="#teams" className="hover:text-[#141E1A] transition-colors whitespace-nowrap">
+            Teams
           </a>
           <a href="#squad" className="hover:text-[#141E1A] transition-colors whitespace-nowrap">
-            Squad
+            Players
           </a>
           <a href="#schedule" className="hover:text-[#141E1A] transition-colors whitespace-nowrap">
             Schedule
+          </a>
+          <a href="#live" className="hover:text-[#141E1A] transition-colors whitespace-nowrap">
+            Live Center
           </a>
           <button
             type="button"

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { User, X } from 'lucide-react';
 import type { Player } from '../types/cricket';
 
 interface PlayerDrawerProps {
@@ -42,21 +42,36 @@ export function PlayerDrawer({ player, onClose }: PlayerDrawerProps) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 pb-5 border-b border-[#DCE3DE]">
-          <div>
-            <p className="text-xs font-medium text-[#4B5B54] mb-1">
-              #{player.jerseyNumber} · {ROLE_LABELS[player.role]}
-              {player.isCaptain ? ' · Club Captain' : ''}
-            </p>
-            <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[#141E1A]">
-              {player.name}
-            </h2>
-            <p className="text-xs text-[#4B5B54] mt-1.5">
-              {player.battingStyle}
-              {player.bowlingStyle && player.bowlingStyle !== 'None'
-                ? ` · ${player.bowlingStyle}`
-                : ''}
-            </p>
+          <div className="flex items-center gap-4 min-w-0">
+            {player.photoUrl ? (
+              <img
+                src={player.photoUrl}
+                alt={player.name}
+                referrerPolicy="no-referrer"
+                className="w-16 h-16 rounded-md object-cover shrink-0 border border-[#DCE3DE] bg-[#E9EEEA]"
+              />
+            ) : (
+              <span className="w-16 h-16 rounded-md bg-[#EEF2EF] border border-[#DCE3DE] inline-flex items-center justify-center text-[#4B5B54] shrink-0">
+                <User className="w-7 h-7" aria-hidden="true" />
+              </span>
+            )}
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-[#4B5B54] mb-1">
+                #{player.jerseyNumber} · {ROLE_LABELS[player.role]}
+                {player.isCaptain ? ' · Captain' : ''}
+              </p>
+              <h2 className="font-display text-3xl font-bold tracking-tight text-[#141E1A] truncate">
+                {player.name}
+              </h2>
+              <p className="text-xs text-[#4B5B54] mt-1">
+                {player.battingStyle}
+                {player.bowlingStyle && player.bowlingStyle !== 'None'
+                  ? ` · ${player.bowlingStyle}`
+                  : ''}
+              </p>
+            </div>
           </div>
+
           <button
             type="button"
             onClick={onClose}
@@ -67,9 +82,41 @@ export function PlayerDrawer({ player, onClose }: PlayerDrawerProps) {
           </button>
         </div>
 
-        <p className="text-sm text-[#4B5B54] leading-relaxed">{player.bio}</p>
+        {/* Auction summary */}
+        <div className="grid grid-cols-3 gap-4 bg-[#F6F8F6] border border-[#DCE3DE] rounded-md p-4">
+          <div>
+            <p className="text-xs text-[#4B5B54]">Status</p>
+            <p
+              className={`text-sm font-semibold mt-0.5 ${
+                player.auctionStatus === 'sold' ? 'text-[#124E36]' : 'text-[#141E1A]'
+              }`}
+            >
+              {player.auctionStatus === 'sold' ? 'Sold' : 'Unsold'}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-[#4B5B54]">Team</p>
+            <p className="text-sm font-medium text-[#141E1A] mt-0.5 truncate">
+              {player.teamName || 'Auction Pool'}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-[#4B5B54]">
+              {player.auctionStatus === 'sold' ? 'Sold Points' : 'Base Points'}
+            </p>
+            <p className="font-mono tabular-nums text-sm font-semibold text-[#141E1A] mt-0.5">
+              {(player.auctionStatus === 'sold'
+                ? player.soldPoints
+                : player.basePoints
+              ).toLocaleString()}
+            </p>
+          </div>
+        </div>
 
-        {/* Batting & Fielding summary */}
+        {player.bio && (
+          <p className="text-sm text-[#4B5B54] leading-relaxed">{player.bio}</p>
+        )}
+
         <div>
           <h3 className="font-display text-lg font-bold tracking-wide text-[#141E1A] mb-3">
             Batting & Fielding
@@ -114,7 +161,6 @@ export function PlayerDrawer({ player, onClose }: PlayerDrawerProps) {
           </div>
         </div>
 
-        {/* Bowling summary */}
         <div>
           <h3 className="font-display text-lg font-bold tracking-wide text-[#141E1A] mb-3">
             Bowling & Catches
@@ -147,66 +193,67 @@ export function PlayerDrawer({ player, onClose }: PlayerDrawerProps) {
           </div>
         </div>
 
-        {/* Recent innings form SVG chart */}
-        <div>
-          <div className="flex items-baseline justify-between mb-3">
-            <h3 className="font-display text-lg font-bold tracking-wide text-[#141E1A]">
-              Recent Innings Form
-            </h3>
-            <span className="text-xs text-[#4B5B54] font-mono tabular-nums">
-              Last {scores.length} knocks
-            </span>
+        {player.recentScores.length > 0 && (
+          <div>
+            <div className="flex items-baseline justify-between mb-3">
+              <h3 className="font-display text-lg font-bold tracking-wide text-[#141E1A]">
+                Recent Innings Form
+              </h3>
+              <span className="text-xs text-[#4B5B54] font-mono tabular-nums">
+                Last {scores.length} knocks
+              </span>
+            </div>
+            <div className="bg-[#F6F8F6] border border-[#DCE3DE] rounded-md p-4">
+              <svg
+                viewBox="0 0 360 120"
+                className="w-full h-32"
+                role="img"
+                aria-label={`Bar chart of recent innings scores for ${player.name}`}
+              >
+                <line x1="8" y1="96" x2="352" y2="96" stroke="#CBD5CE" strokeWidth="1" />
+                {scores.map((val, idx) => {
+                  const slotW = 344 / scores.length;
+                  const barW = Math.min(28, slotW * 0.62);
+                  const x = 8 + idx * slotW + (slotW - barW) / 2;
+                  const h = Math.max(4, Math.round((val / maxScore) * 76));
+                  const y = 96 - h;
+                  return (
+                    <g key={idx}>
+                      <rect
+                        x={x}
+                        y={y}
+                        width={barW}
+                        height={h}
+                        rx="2"
+                        fill={val >= 50 ? '#124E36' : '#5E7C6D'}
+                      />
+                      <text
+                        x={x + barW / 2}
+                        y={y - 5}
+                        textAnchor="middle"
+                        fontSize="10"
+                        fontFamily="IBM Plex Mono, monospace"
+                        fill="#141E1A"
+                      >
+                        {val}
+                      </text>
+                      <text
+                        x={x + barW / 2}
+                        y="112"
+                        textAnchor="middle"
+                        fontSize="9"
+                        fontFamily="IBM Plex Mono, monospace"
+                        fill="#64756D"
+                      >
+                        I{idx + 1}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
           </div>
-          <div className="bg-[#F6F8F6] border border-[#DCE3DE] rounded-md p-4">
-            <svg
-              viewBox="0 0 360 120"
-              className="w-full h-32"
-              role="img"
-              aria-label={`Bar chart of recent innings scores for ${player.name}`}
-            >
-              <line x1="8" y1="96" x2="352" y2="96" stroke="#CBD5CE" strokeWidth="1" />
-              {scores.map((val, idx) => {
-                const slotW = 344 / scores.length;
-                const barW = Math.min(28, slotW * 0.62);
-                const x = 8 + idx * slotW + (slotW - barW) / 2;
-                const h = Math.max(4, Math.round((val / maxScore) * 76));
-                const y = 96 - h;
-                return (
-                  <g key={idx}>
-                    <rect
-                      x={x}
-                      y={y}
-                      width={barW}
-                      height={h}
-                      rx="2"
-                      fill={val >= 50 ? '#124E36' : '#5E7C6D'}
-                    />
-                    <text
-                      x={x + barW / 2}
-                      y={y - 5}
-                      textAnchor="middle"
-                      fontSize="10"
-                      fontFamily="IBM Plex Mono, monospace"
-                      fill="#141E1A"
-                    >
-                      {val}
-                    </text>
-                    <text
-                      x={x + barW / 2}
-                      y="112"
-                      textAnchor="middle"
-                      fontSize="9"
-                      fontFamily="IBM Plex Mono, monospace"
-                      fill="#64756D"
-                    >
-                      I{idx + 1}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

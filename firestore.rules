@@ -64,10 +64,10 @@ service cloud.firestore {
       && isShortString(data.division, 2, 80)
       && isShortString(data.homeGround, 2, 100)
       && isShortString(data.city, 2, 80)
-      && isShortString(data.captain, 2, 80)
-      && isShortString(data.headCoach, 2, 80)
+      && isShortString(data.captain, 0, 80)
+      && isShortString(data.headCoach, 0, 80)
       && isNumberInRange(data.capacity, 0, 200000)
-      && isShortString(data.pitchType, 2, 80)
+      && isShortString(data.pitchType, 0, 80)
       && isNumberInRange(data.seasonYear, 2000, 2100)
       && isNumberInRange(data.wins, 0, 1000)
       && isNumberInRange(data.losses, 0, 1000)
@@ -84,19 +84,44 @@ service cloud.firestore {
       && data.updatedAt == request.time;
     }
 
+    function isValidTeam(data) {
+      return data.keys().hasAll([
+        'name', 'shortCode', 'ownerName', 'totalPoints', 'remainingPoints',
+        'playersCount', 'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'name', 'shortCode', 'ownerName', 'totalPoints', 'remainingPoints',
+        'playersCount', 'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && isShortString(data.name, 2, 80)
+      && isShortString(data.shortCode, 2, 6)
+      && isShortString(data.ownerName, 0, 80)
+      && isNumberInRange(data.totalPoints, 0, 10000000)
+      && isNumberInRange(data.remainingPoints, 0, 10000000)
+      && data.remainingPoints <= data.totalPoints
+      && isNumberInRange(data.playersCount, 0, 100)
+      && data.isPublic is bool
+      && isShortString(data.updatedBy, 1, 128)
+      && data.updatedBy == request.auth.uid
+      && data.updatedAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
     function isValidPlayer(data) {
       return data.keys().hasAll([
         'name', 'jerseyNumber', 'role', 'battingStyle', 'bowlingStyle',
+        'photoUrl', 'basePoints', 'soldPoints', 'auctionStatus', 'teamId', 'teamName',
         'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
         'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
-        'catches', 'isCaptain', 'featuredSlot', 'recentScores', 'bio',
+        'catches', 'isCaptain', 'recentScores', 'bio',
         'isPublic', 'updatedBy', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'name', 'jerseyNumber', 'role', 'battingStyle', 'bowlingStyle',
+        'photoUrl', 'basePoints', 'soldPoints', 'auctionStatus', 'teamId', 'teamName',
         'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
         'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
-        'catches', 'isCaptain', 'featuredSlot', 'recentScores', 'bio',
+        'catches', 'isCaptain', 'recentScores', 'bio',
         'isPublic', 'updatedBy', 'updatedAt'
       ])
       && isShortString(data.name, 2, 80)
@@ -104,6 +129,12 @@ service cloud.firestore {
       && data.role in ['batter', 'bowler', 'all-rounder', 'wicketkeeper']
       && isShortString(data.battingStyle, 2, 60)
       && isShortString(data.bowlingStyle, 0, 60)
+      && isShortString(data.photoUrl, 0, 65000)
+      && isNumberInRange(data.basePoints, 0, 10000000)
+      && isNumberInRange(data.soldPoints, 0, 10000000)
+      && data.auctionStatus in ['unsold', 'sold']
+      && isShortString(data.teamId, 0, 128)
+      && isShortString(data.teamName, 0, 80)
       && isNumberInRange(data.matches, 0, 1000)
       && isNumberInRange(data.innings, 0, 2000)
       && isNumberInRange(data.runs, 0, 50000)
@@ -118,7 +149,6 @@ service cloud.firestore {
       && isShortString(data.bestBowling, 1, 16)
       && isNumberInRange(data.catches, 0, 1000)
       && data.isCaptain is bool
-      && data.featuredSlot in ['none', 'fast-bowler', 'all-rounder', 'wicketkeeper']
       && data.recentScores is list
       && data.recentScores.size() <= 8
       && (data.recentScores.size() == 0 || data.recentScores[0] is number)
@@ -132,28 +162,32 @@ service cloud.firestore {
 
     function isValidMatchFixture(data) {
       return data.keys().hasAll([
-        'opponent', 'opponentShort', 'format', 'date', 'time', 'venue',
-        'isHome', 'status', 'series', 'homeScore', 'opponentScore',
-        'resultSummary', 'tossSummary', 'playerOfMatch', 'sortOrder',
-        'isPublic', 'updatedBy', 'updatedAt'
+        'teamAId', 'teamAName', 'teamAShort', 'teamBId', 'teamBName', 'teamBShort',
+        'format', 'overs', 'date', 'time', 'venue', 'status', 'series',
+        'teamAScore', 'teamBScore', 'resultSummary', 'tossSummary',
+        'playerOfMatch', 'sortOrder', 'isPublic', 'updatedBy', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'opponent', 'opponentShort', 'format', 'date', 'time', 'venue',
-        'isHome', 'status', 'series', 'homeScore', 'opponentScore',
-        'resultSummary', 'tossSummary', 'playerOfMatch', 'sortOrder',
-        'isPublic', 'updatedBy', 'updatedAt'
+        'teamAId', 'teamAName', 'teamAShort', 'teamBId', 'teamBName', 'teamBShort',
+        'format', 'overs', 'date', 'time', 'venue', 'status', 'series',
+        'teamAScore', 'teamBScore', 'resultSummary', 'tossSummary',
+        'playerOfMatch', 'sortOrder', 'isPublic', 'updatedBy', 'updatedAt'
       ])
-      && isShortString(data.opponent, 2, 80)
-      && isShortString(data.opponentShort, 2, 5)
-      && data.format in ['T20', 'ODI', 'Test']
-      && isShortString(data.date, 4, 40)
+      && isShortString(data.teamAId, 0, 128)
+      && isShortString(data.teamAName, 2, 80)
+      && isShortString(data.teamAShort, 2, 6)
+      && isShortString(data.teamBId, 0, 128)
+      && isShortString(data.teamBName, 2, 80)
+      && isShortString(data.teamBShort, 2, 6)
+      && data.format in ['Overarm', 'Underarm']
+      && isNumberInRange(data.overs, 1, 90)
+      && isShortString(data.date, 2, 40)
       && isShortString(data.time, 2, 20)
       && isShortString(data.venue, 2, 120)
-      && data.isHome is bool
       && data.status in ['upcoming', 'live', 'completed']
       && isShortString(data.series, 2, 80)
-      && isShortString(data.homeScore, 0, 30)
-      && isShortString(data.opponentScore, 0, 30)
+      && isShortString(data.teamAScore, 0, 30)
+      && isShortString(data.teamBScore, 0, 30)
       && isShortString(data.resultSummary, 0, 200)
       && isShortString(data.tossSummary, 0, 160)
       && isShortString(data.playerOfMatch, 0, 80)
@@ -190,32 +224,32 @@ service cloud.firestore {
       ])
       && isShortString(data.matchTitle, 2, 100)
       && isShortString(data.series, 2, 80)
-      && data.format in ['T20', 'ODI', 'Test']
+      && data.format in ['Overarm', 'Underarm']
       && isShortString(data.venue, 2, 120)
-      && data.status in ['live', 'innings-break', 'stumps', 'completed']
+      && data.status in ['upcoming', 'live', 'innings-break', 'stumps', 'completed']
       && isShortString(data.statusNote, 0, 180)
       && isShortString(data.battingTeam, 2, 50)
-      && isShortString(data.battingShort, 2, 5)
+      && isShortString(data.battingShort, 2, 6)
       && isShortString(data.bowlingTeam, 2, 50)
-      && isShortString(data.bowlingShort, 2, 5)
+      && isShortString(data.bowlingShort, 2, 6)
       && isNumberInRange(data.runs, 0, 1000)
       && isNumberInRange(data.wickets, 0, 10)
       && isNumberInRange(data.legalBalls, 0, 3000)
-      && isNumberInRange(data.oversLimit, 1, 450)
+      && isNumberInRange(data.oversLimit, 1, 90)
       && isNumberInRange(data.target, 0, 1000)
       && isNumberInRange(data.inningsNumber, 1, 4)
       && isShortString(data.firstInningsSummary, 0, 80)
-      && isShortString(data.strikerName, 2, 80)
+      && isShortString(data.strikerName, 1, 80)
       && isNumberInRange(data.strikerRuns, 0, 500)
       && isNumberInRange(data.strikerBalls, 0, 600)
       && isNumberInRange(data.strikerFours, 0, 100)
       && isNumberInRange(data.strikerSixes, 0, 50)
-      && isShortString(data.nonStrikerName, 2, 80)
+      && isShortString(data.nonStrikerName, 1, 80)
       && isNumberInRange(data.nonStrikerRuns, 0, 500)
       && isNumberInRange(data.nonStrikerBalls, 0, 600)
       && isNumberInRange(data.nonStrikerFours, 0, 100)
       && isNumberInRange(data.nonStrikerSixes, 0, 50)
-      && isShortString(data.bowlerName, 2, 80)
+      && isShortString(data.bowlerName, 1, 80)
       && isNumberInRange(data.bowlerLegalBalls, 0, 600)
       && isNumberInRange(data.bowlerMaidens, 0, 50)
       && isNumberInRange(data.bowlerRuns, 0, 300)
@@ -260,6 +294,20 @@ service cloud.firestore {
       allow delete: if isValidId(profileId) && isAdmin();
     }
 
+    match /teams/{teamId} {
+      allow get: if isValidId(teamId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(teamId) && isAdmin() && isValidTeam(incoming());
+      allow update: if isValidId(teamId)
+        && isAdmin()
+        && isValidTeam(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'shortCode', 'ownerName', 'totalPoints', 'remainingPoints',
+          'playersCount', 'isPublic', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(teamId) && isAdmin();
+    }
+
     match /players/{playerId} {
       allow get: if isValidId(playerId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
@@ -269,9 +317,10 @@ service cloud.firestore {
         && isValidPlayer(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'jerseyNumber', 'role', 'battingStyle', 'bowlingStyle',
+          'photoUrl', 'basePoints', 'soldPoints', 'auctionStatus', 'teamId', 'teamName',
           'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
           'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
-          'catches', 'isCaptain', 'featuredSlot', 'recentScores', 'bio',
+          'catches', 'isCaptain', 'recentScores', 'bio',
           'isPublic', 'updatedBy', 'updatedAt'
         ]);
       allow delete: if isValidId(playerId) && isAdmin();
@@ -285,10 +334,10 @@ service cloud.firestore {
         && isAdmin()
         && isValidMatchFixture(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'opponent', 'opponentShort', 'format', 'date', 'time', 'venue',
-          'isHome', 'status', 'series', 'homeScore', 'opponentScore',
-          'resultSummary', 'tossSummary', 'playerOfMatch', 'sortOrder',
-          'isPublic', 'updatedBy', 'updatedAt'
+          'teamAId', 'teamAName', 'teamAShort', 'teamBId', 'teamBName', 'teamBShort',
+          'format', 'overs', 'date', 'time', 'venue', 'status', 'series',
+          'teamAScore', 'teamBScore', 'resultSummary', 'tossSummary',
+          'playerOfMatch', 'sortOrder', 'isPublic', 'updatedBy', 'updatedAt'
         ]);
       allow delete: if isValidId(matchId) && isAdmin();
     }

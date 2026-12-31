@@ -2,7 +2,7 @@
   "entities": {
     "TeamProfile": {
       "title": "TeamProfile",
-      "description": "Public profile and season summary metrics for the cricket club.",
+      "description": "Public league overview and season summary.",
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 2, "maxLength": 80 },
@@ -53,9 +53,36 @@
         "updatedAt"
       ]
     },
+    "Team": {
+      "title": "Team",
+      "description": "Tournament franchise team with auction points purse.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "shortCode": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "totalPoints": { "type": "number" },
+        "remainingPoints": { "type": "number" },
+        "playersCount": { "type": "number" },
+        "isPublic": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "shortCode",
+        "ownerName",
+        "totalPoints",
+        "remainingPoints",
+        "playersCount",
+        "isPublic",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
     "Player": {
       "title": "Player",
-      "description": "Squad roster entry and cumulative cricket statistics.",
+      "description": "Registered auction player with optional photo, team mapping, and cricket stats.",
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 2, "maxLength": 80 },
@@ -66,6 +93,12 @@
         },
         "battingStyle": { "type": "string", "minLength": 2, "maxLength": 60 },
         "bowlingStyle": { "type": "string", "maxLength": 60 },
+        "photoUrl": { "type": "string", "maxLength": 65000 },
+        "basePoints": { "type": "number" },
+        "soldPoints": { "type": "number" },
+        "auctionStatus": { "type": "string", "enum": ["unsold", "sold"] },
+        "teamId": { "type": "string", "maxLength": 128 },
+        "teamName": { "type": "string", "maxLength": 80 },
         "matches": { "type": "number" },
         "innings": { "type": "number" },
         "runs": { "type": "number" },
@@ -80,10 +113,6 @@
         "bestBowling": { "type": "string", "minLength": 1, "maxLength": 16 },
         "catches": { "type": "number" },
         "isCaptain": { "type": "boolean" },
-        "featuredSlot": {
-          "type": "string",
-          "enum": ["none", "fast-bowler", "all-rounder", "wicketkeeper"]
-        },
         "recentScores": { "type": "array", "description": "Last up to 8 innings run totals." },
         "bio": { "type": "string", "maxLength": 500 },
         "isPublic": { "type": "boolean" },
@@ -96,6 +125,12 @@
         "role",
         "battingStyle",
         "bowlingStyle",
+        "photoUrl",
+        "basePoints",
+        "soldPoints",
+        "auctionStatus",
+        "teamId",
+        "teamName",
         "matches",
         "innings",
         "runs",
@@ -110,7 +145,6 @@
         "bestBowling",
         "catches",
         "isCaptain",
-        "featuredSlot",
         "recentScores",
         "bio",
         "isPublic",
@@ -120,20 +154,24 @@
     },
     "MatchFixture": {
       "title": "MatchFixture",
-      "description": "Scheduled fixture, active match, or completed result.",
+      "description": "Scheduled Overarm or Underarm match between two registered teams.",
       "type": "object",
       "properties": {
-        "opponent": { "type": "string", "minLength": 2, "maxLength": 80 },
-        "opponentShort": { "type": "string", "minLength": 2, "maxLength": 5 },
-        "format": { "type": "string", "enum": ["T20", "ODI", "Test"] },
-        "date": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "teamAId": { "type": "string", "maxLength": 128 },
+        "teamAName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "teamAShort": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "teamBId": { "type": "string", "maxLength": 128 },
+        "teamBName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "teamBShort": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "format": { "type": "string", "enum": ["Overarm", "Underarm"] },
+        "overs": { "type": "number" },
+        "date": { "type": "string", "minLength": 2, "maxLength": 40 },
         "time": { "type": "string", "minLength": 2, "maxLength": 20 },
         "venue": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "isHome": { "type": "boolean" },
         "status": { "type": "string", "enum": ["upcoming", "live", "completed"] },
         "series": { "type": "string", "minLength": 2, "maxLength": 80 },
-        "homeScore": { "type": "string", "maxLength": 30 },
-        "opponentScore": { "type": "string", "maxLength": 30 },
+        "teamAScore": { "type": "string", "maxLength": 30 },
+        "teamBScore": { "type": "string", "maxLength": 30 },
         "resultSummary": { "type": "string", "maxLength": 200 },
         "tossSummary": { "type": "string", "maxLength": 160 },
         "playerOfMatch": { "type": "string", "maxLength": 80 },
@@ -143,17 +181,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "opponent",
-        "opponentShort",
+        "teamAId",
+        "teamAName",
+        "teamAShort",
+        "teamBId",
+        "teamBName",
+        "teamBShort",
         "format",
+        "overs",
         "date",
         "time",
         "venue",
-        "isHome",
         "status",
         "series",
-        "homeScore",
-        "opponentScore",
+        "teamAScore",
+        "teamBScore",
         "resultSummary",
         "tossSummary",
         "playerOfMatch",
@@ -170,17 +212,17 @@
       "properties": {
         "matchTitle": { "type": "string", "minLength": 2, "maxLength": 100 },
         "series": { "type": "string", "minLength": 2, "maxLength": 80 },
-        "format": { "type": "string", "enum": ["T20", "ODI", "Test"] },
+        "format": { "type": "string", "enum": ["Overarm", "Underarm"] },
         "venue": { "type": "string", "minLength": 2, "maxLength": 120 },
         "status": {
           "type": "string",
-          "enum": ["live", "innings-break", "stumps", "completed"]
+          "enum": ["upcoming", "live", "innings-break", "stumps", "completed"]
         },
         "statusNote": { "type": "string", "maxLength": 180 },
         "battingTeam": { "type": "string", "minLength": 2, "maxLength": 50 },
-        "battingShort": { "type": "string", "minLength": 2, "maxLength": 5 },
+        "battingShort": { "type": "string", "minLength": 2, "maxLength": 6 },
         "bowlingTeam": { "type": "string", "minLength": 2, "maxLength": 50 },
-        "bowlingShort": { "type": "string", "minLength": 2, "maxLength": 5 },
+        "bowlingShort": { "type": "string", "minLength": 2, "maxLength": 6 },
         "runs": { "type": "number" },
         "wickets": { "type": "number" },
         "legalBalls": { "type": "number" },
@@ -188,17 +230,17 @@
         "target": { "type": "number" },
         "inningsNumber": { "type": "number" },
         "firstInningsSummary": { "type": "string", "maxLength": 80 },
-        "strikerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "strikerName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "strikerRuns": { "type": "number" },
         "strikerBalls": { "type": "number" },
         "strikerFours": { "type": "number" },
         "strikerSixes": { "type": "number" },
-        "nonStrikerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "nonStrikerName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "nonStrikerRuns": { "type": "number" },
         "nonStrikerBalls": { "type": "number" },
         "nonStrikerFours": { "type": "number" },
         "nonStrikerSixes": { "type": "number" },
-        "bowlerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "bowlerName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "bowlerLegalBalls": { "type": "number" },
         "bowlerMaidens": { "type": "number" },
         "bowlerRuns": { "type": "number" },
@@ -253,7 +295,7 @@
     },
     "AdminMember": {
       "title": "AdminMember",
-      "description": "Authorized team scorer or administrator record.",
+      "description": "Authorized league scorer or administrator record.",
       "type": "object",
       "properties": {
         "role": { "type": "string", "enum": ["admin", "scorer"] },
@@ -266,15 +308,19 @@
   "firestore": {
     "/teamProfile/{profileId}": {
       "schema": { "$ref": "#/entities/TeamProfile" },
-      "description": "Public club overview and season metrics."
+      "description": "Public league overview and season summary."
+    },
+    "/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Public tournament teams and auction points budgets."
     },
     "/players/{playerId}": {
       "schema": { "$ref": "#/entities/Player" },
-      "description": "Public squad roster and cumulative statistics."
+      "description": "Registered auction players, photos, team assignments, and stats."
     },
     "/matches/{matchId}": {
       "schema": { "$ref": "#/entities/MatchFixture" },
-      "description": "Public match schedule and completed results."
+      "description": "Scheduled Overarm and Underarm team-vs-team fixtures."
     },
     "/liveScore/{matchId}": {
       "schema": { "$ref": "#/entities/LiveScore" },
