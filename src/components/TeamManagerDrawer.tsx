@@ -853,7 +853,7 @@ export function TeamManagerDrawer({
               <ol className="space-y-3 list-decimal list-inside text-[#141E1A]">
                 <li>Push this repository to GitHub on the <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">main</code> branch.</li>
                 <li>Open <strong>Settings → Pages</strong> and set Source to <strong>GitHub Actions</strong>.</li>
-                <li>The workflow runs <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">npm run build</code> and publishes <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">./dist</code>.</li>
+                <li>The workflow runs <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">bun run build</code> and publishes <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">./dist</code>.</li>
                 <li>In Firebase Console → Authentication → Settings → Authorized domains, add your <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">&lt;username&gt;.github.io</code> domain so Google Sign-In works from the live site.</li>
               </ol>
 
