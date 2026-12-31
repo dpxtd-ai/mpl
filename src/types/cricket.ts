@@ -1,0 +1,130 @@
+export type PlayerRole = 'batter' | 'bowler' | 'all-rounder' | 'wicketkeeper';
+export type FeaturedSlot = 'none' | 'fast-bowler' | 'all-rounder' | 'wicketkeeper';
+export type MatchFormat = 'T20' | 'ODI' | 'Test';
+export type MatchStatus = 'upcoming' | 'live' | 'completed';
+export type LiveMatchStatus = 'live' | 'innings-break' | 'stumps' | 'completed';
+
+export interface TeamProfile {
+  id: string;
+  name: string;
+  tagline: string;
+  founded: number;
+  division: string;
+  homeGround: string;
+  city: string;
+  captain: string;
+  headCoach: string;
+  capacity: number;
+  pitchType: string;
+  seasonYear: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  netRunRate: string;
+  totalRuns: number;
+  totalWickets: number;
+  quote: string;
+  quoteAuthor: string;
+  isPublic: boolean;
+}
+
+export interface Player {
+  id: string;
+  name: string;
+  jerseyNumber: number;
+  role: PlayerRole;
+  battingStyle: string;
+  bowlingStyle: string;
+  matches: number;
+  innings: number;
+  runs: number;
+  highScore: string;
+  battingAvg: number;
+  strikeRate: number;
+  fifties: number;
+  hundreds: number;
+  wickets: number;
+  bowlingAvg: number;
+  economy: number;
+  bestBowling: string;
+  catches: number;
+  isCaptain: boolean;
+  featuredSlot: FeaturedSlot;
+  recentScores: number[];
+  bio: string;
+  isPublic: boolean;
+}
+
+export interface MatchFixture {
+  id: string;
+  opponent: string;
+  opponentShort: string;
+  format: MatchFormat;
+  date: string;
+  time: string;
+  venue: string;
+  isHome: boolean;
+  status: MatchStatus;
+  series: string;
+  homeScore: string;
+  opponentScore: string;
+  resultSummary: string;
+  tossSummary: string;
+  playerOfMatch: string;
+  sortOrder: number;
+  isPublic: boolean;
+}
+
+export interface LiveScore {
+  id: string;
+  matchTitle: string;
+  series: string;
+  format: MatchFormat;
+  venue: string;
+  status: LiveMatchStatus;
+  statusNote: string;
+  battingTeam: string;
+  battingShort: string;
+  bowlingTeam: string;
+  bowlingShort: string;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  oversLimit: number;
+  target: number;
+  inningsNumber: number;
+  firstInningsSummary: string;
+  strikerName: string;
+  strikerRuns: number;
+  strikerBalls: number;
+  strikerFours: number;
+  strikerSixes: number;
+  nonStrikerName: string;
+  nonStrikerRuns: number;
+  nonStrikerBalls: number;
+  nonStrikerFours: number;
+  nonStrikerSixes: number;
+  bowlerName: string;
+  bowlerLegalBalls: number;
+  bowlerMaidens: number;
+  bowlerRuns: number;
+  bowlerWickets: number;
+  recentBalls: string[];
+  lastCommentary: string;
+  commentaryLog: string[];
+  isPublic: boolean;
+}
+
+export const FIELD_LIMITS = {
+  NAME_MAX: 80,
+  SHORT_MAX: 5,
+  TAGLINE_MAX: 200,
+  VENUE_MAX: 120,
+  BIO_MAX: 500,
+  QUOTE_MAX: 400,
+  RESULT_MAX: 200,
+  COMMENTARY_MAX: 240,
+  RECENT_BALLS_MAX: 12,
+  COMMENTARY_LOG_MAX: 12,
+  RECENT_SCORES_MAX: 8,
+} as const;

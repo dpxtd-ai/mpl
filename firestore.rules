@@ -1,0 +1,329 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'ygyan0804@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isShortString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidTeamProfile(data) {
+      return data.keys().hasAll([
+        'name', 'tagline', 'founded', 'division', 'homeGround', 'city',
+        'captain', 'headCoach', 'capacity', 'pitchType', 'seasonYear',
+        'wins', 'losses', 'draws', 'netRunRate', 'totalRuns', 'totalWickets',
+        'quote', 'quoteAuthor', 'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'name', 'tagline', 'founded', 'division', 'homeGround', 'city',
+        'captain', 'headCoach', 'capacity', 'pitchType', 'seasonYear',
+        'wins', 'losses', 'draws', 'netRunRate', 'totalRuns', 'totalWickets',
+        'quote', 'quoteAuthor', 'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && isShortString(data.name, 2, 80)
+      && isShortString(data.tagline, 0, 200)
+      && isNumberInRange(data.founded, 1800, 2100)
+      && isShortString(data.division, 2, 80)
+      && isShortString(data.homeGround, 2, 100)
+      && isShortString(data.city, 2, 80)
+      && isShortString(data.captain, 2, 80)
+      && isShortString(data.headCoach, 2, 80)
+      && isNumberInRange(data.capacity, 0, 200000)
+      && isShortString(data.pitchType, 2, 80)
+      && isNumberInRange(data.seasonYear, 2000, 2100)
+      && isNumberInRange(data.wins, 0, 1000)
+      && isNumberInRange(data.losses, 0, 1000)
+      && isNumberInRange(data.draws, 0, 1000)
+      && isShortString(data.netRunRate, 1, 16)
+      && isNumberInRange(data.totalRuns, 0, 1000000)
+      && isNumberInRange(data.totalWickets, 0, 10000)
+      && isShortString(data.quote, 0, 400)
+      && isShortString(data.quoteAuthor, 0, 100)
+      && data.isPublic is bool
+      && isShortString(data.updatedBy, 1, 128)
+      && data.updatedBy == request.auth.uid
+      && data.updatedAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidPlayer(data) {
+      return data.keys().hasAll([
+        'name', 'jerseyNumber', 'role', 'battingStyle', 'bowlingStyle',
+        'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
+        'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
+        'catches', 'isCaptain', 'featuredSlot', 'recentScores', 'bio',
+        'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'name', 'jerseyNumber', 'role', 'battingStyle', 'bowlingStyle',
+        'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
+        'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
+        'catches', 'isCaptain', 'featuredSlot', 'recentScores', 'bio',
+        'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && isShortString(data.name, 2, 80)
+      && isNumberInRange(data.jerseyNumber, 0, 99)
+      && data.role in ['batter', 'bowler', 'all-rounder', 'wicketkeeper']
+      && isShortString(data.battingStyle, 2, 60)
+      && isShortString(data.bowlingStyle, 0, 60)
+      && isNumberInRange(data.matches, 0, 1000)
+      && isNumberInRange(data.innings, 0, 2000)
+      && isNumberInRange(data.runs, 0, 50000)
+      && isShortString(data.highScore, 1, 16)
+      && isNumberInRange(data.battingAvg, 0, 300)
+      && isNumberInRange(data.strikeRate, 0, 500)
+      && isNumberInRange(data.fifties, 0, 500)
+      && isNumberInRange(data.hundreds, 0, 200)
+      && isNumberInRange(data.wickets, 0, 2000)
+      && isNumberInRange(data.bowlingAvg, 0, 300)
+      && isNumberInRange(data.economy, 0, 50)
+      && isShortString(data.bestBowling, 1, 16)
+      && isNumberInRange(data.catches, 0, 1000)
+      && data.isCaptain is bool
+      && data.featuredSlot in ['none', 'fast-bowler', 'all-rounder', 'wicketkeeper']
+      && data.recentScores is list
+      && data.recentScores.size() <= 8
+      && (data.recentScores.size() == 0 || data.recentScores[0] is number)
+      && isShortString(data.bio, 0, 500)
+      && data.isPublic is bool
+      && isShortString(data.updatedBy, 1, 128)
+      && data.updatedBy == request.auth.uid
+      && data.updatedAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidMatchFixture(data) {
+      return data.keys().hasAll([
+        'opponent', 'opponentShort', 'format', 'date', 'time', 'venue',
+        'isHome', 'status', 'series', 'homeScore', 'opponentScore',
+        'resultSummary', 'tossSummary', 'playerOfMatch', 'sortOrder',
+        'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'opponent', 'opponentShort', 'format', 'date', 'time', 'venue',
+        'isHome', 'status', 'series', 'homeScore', 'opponentScore',
+        'resultSummary', 'tossSummary', 'playerOfMatch', 'sortOrder',
+        'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && isShortString(data.opponent, 2, 80)
+      && isShortString(data.opponentShort, 2, 5)
+      && data.format in ['T20', 'ODI', 'Test']
+      && isShortString(data.date, 4, 40)
+      && isShortString(data.time, 2, 20)
+      && isShortString(data.venue, 2, 120)
+      && data.isHome is bool
+      && data.status in ['upcoming', 'live', 'completed']
+      && isShortString(data.series, 2, 80)
+      && isShortString(data.homeScore, 0, 30)
+      && isShortString(data.opponentScore, 0, 30)
+      && isShortString(data.resultSummary, 0, 200)
+      && isShortString(data.tossSummary, 0, 160)
+      && isShortString(data.playerOfMatch, 0, 80)
+      && isNumberInRange(data.sortOrder, 0, 10000)
+      && data.isPublic is bool
+      && isShortString(data.updatedBy, 1, 128)
+      && data.updatedBy == request.auth.uid
+      && data.updatedAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidLiveScore(data) {
+      return data.keys().hasAll([
+        'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote',
+        'battingTeam', 'battingShort', 'bowlingTeam', 'bowlingShort',
+        'runs', 'wickets', 'legalBalls', 'oversLimit', 'target', 'inningsNumber',
+        'firstInningsSummary',
+        'strikerName', 'strikerRuns', 'strikerBalls', 'strikerFours', 'strikerSixes',
+        'nonStrikerName', 'nonStrikerRuns', 'nonStrikerBalls', 'nonStrikerFours', 'nonStrikerSixes',
+        'bowlerName', 'bowlerLegalBalls', 'bowlerMaidens', 'bowlerRuns', 'bowlerWickets',
+        'recentBalls', 'lastCommentary', 'commentaryLog',
+        'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote',
+        'battingTeam', 'battingShort', 'bowlingTeam', 'bowlingShort',
+        'runs', 'wickets', 'legalBalls', 'oversLimit', 'target', 'inningsNumber',
+        'firstInningsSummary',
+        'strikerName', 'strikerRuns', 'strikerBalls', 'strikerFours', 'strikerSixes',
+        'nonStrikerName', 'nonStrikerRuns', 'nonStrikerBalls', 'nonStrikerFours', 'nonStrikerSixes',
+        'bowlerName', 'bowlerLegalBalls', 'bowlerMaidens', 'bowlerRuns', 'bowlerWickets',
+        'recentBalls', 'lastCommentary', 'commentaryLog',
+        'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && isShortString(data.matchTitle, 2, 100)
+      && isShortString(data.series, 2, 80)
+      && data.format in ['T20', 'ODI', 'Test']
+      && isShortString(data.venue, 2, 120)
+      && data.status in ['live', 'innings-break', 'stumps', 'completed']
+      && isShortString(data.statusNote, 0, 180)
+      && isShortString(data.battingTeam, 2, 50)
+      && isShortString(data.battingShort, 2, 5)
+      && isShortString(data.bowlingTeam, 2, 50)
+      && isShortString(data.bowlingShort, 2, 5)
+      && isNumberInRange(data.runs, 0, 1000)
+      && isNumberInRange(data.wickets, 0, 10)
+      && isNumberInRange(data.legalBalls, 0, 3000)
+      && isNumberInRange(data.oversLimit, 1, 450)
+      && isNumberInRange(data.target, 0, 1000)
+      && isNumberInRange(data.inningsNumber, 1, 4)
+      && isShortString(data.firstInningsSummary, 0, 80)
+      && isShortString(data.strikerName, 2, 80)
+      && isNumberInRange(data.strikerRuns, 0, 500)
+      && isNumberInRange(data.strikerBalls, 0, 600)
+      && isNumberInRange(data.strikerFours, 0, 100)
+      && isNumberInRange(data.strikerSixes, 0, 50)
+      && isShortString(data.nonStrikerName, 2, 80)
+      && isNumberInRange(data.nonStrikerRuns, 0, 500)
+      && isNumberInRange(data.nonStrikerBalls, 0, 600)
+      && isNumberInRange(data.nonStrikerFours, 0, 100)
+      && isNumberInRange(data.nonStrikerSixes, 0, 50)
+      && isShortString(data.bowlerName, 2, 80)
+      && isNumberInRange(data.bowlerLegalBalls, 0, 600)
+      && isNumberInRange(data.bowlerMaidens, 0, 50)
+      && isNumberInRange(data.bowlerRuns, 0, 300)
+      && isNumberInRange(data.bowlerWickets, 0, 10)
+      && data.recentBalls is list
+      && data.recentBalls.size() <= 12
+      && (data.recentBalls.size() == 0 || data.recentBalls[0] is string)
+      && isShortString(data.lastCommentary, 0, 240)
+      && data.commentaryLog is list
+      && data.commentaryLog.size() <= 12
+      && (data.commentaryLog.size() == 0 || data.commentaryLog[0] is string)
+      && data.isPublic is bool
+      && isShortString(data.updatedBy, 1, 128)
+      && data.updatedBy == request.auth.uid
+      && data.updatedAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['role', 'displayName', 'createdAt'])
+        && data.keys().hasOnly(['role', 'displayName', 'createdAt'])
+        && data.role in ['admin', 'scorer']
+        && isShortString(data.displayName, 1, 80)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /teamProfile/{profileId} {
+      allow get: if isValidId(profileId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(profileId) && isAdmin() && isValidTeamProfile(incoming());
+      allow update: if isValidId(profileId)
+        && isAdmin()
+        && isValidTeamProfile(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'tagline', 'founded', 'division', 'homeGround', 'city',
+          'captain', 'headCoach', 'capacity', 'pitchType', 'seasonYear',
+          'wins', 'losses', 'draws', 'netRunRate', 'totalRuns', 'totalWickets',
+          'quote', 'quoteAuthor', 'isPublic', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(profileId) && isAdmin();
+    }
+
+    match /players/{playerId} {
+      allow get: if isValidId(playerId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(playerId) && isAdmin() && isValidPlayer(incoming());
+      allow update: if isValidId(playerId)
+        && isAdmin()
+        && isValidPlayer(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'jerseyNumber', 'role', 'battingStyle', 'bowlingStyle',
+          'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
+          'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
+          'catches', 'isCaptain', 'featuredSlot', 'recentScores', 'bio',
+          'isPublic', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(playerId) && isAdmin();
+    }
+
+    match /matches/{matchId} {
+      allow get: if isValidId(matchId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(matchId) && isAdmin() && isValidMatchFixture(incoming());
+      allow update: if isValidId(matchId)
+        && isAdmin()
+        && isValidMatchFixture(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'opponent', 'opponentShort', 'format', 'date', 'time', 'venue',
+          'isHome', 'status', 'series', 'homeScore', 'opponentScore',
+          'resultSummary', 'tossSummary', 'playerOfMatch', 'sortOrder',
+          'isPublic', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(matchId) && isAdmin();
+    }
+
+    match /liveScore/{matchId} {
+      allow get: if isValidId(matchId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(matchId) && isAdmin() && isValidLiveScore(incoming());
+      allow update: if isValidId(matchId)
+        && isAdmin()
+        && isValidLiveScore(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote',
+          'battingTeam', 'battingShort', 'bowlingTeam', 'bowlingShort',
+          'runs', 'wickets', 'legalBalls', 'oversLimit', 'target', 'inningsNumber',
+          'firstInningsSummary',
+          'strikerName', 'strikerRuns', 'strikerBalls', 'strikerFours', 'strikerSixes',
+          'nonStrikerName', 'nonStrikerRuns', 'nonStrikerBalls', 'nonStrikerFours', 'nonStrikerSixes',
+          'bowlerName', 'bowlerLegalBalls', 'bowlerMaidens', 'bowlerRuns', 'bowlerWickets',
+          'recentBalls', 'lastCommentary', 'commentaryLog',
+          'isPublic', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(matchId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(userId) && isBootstrappedAdmin() && isValidAdminMember(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isBootstrappedAdmin()
+        && isValidAdminMember(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName'])
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(userId) && isBootstrappedAdmin();
+    }
+  }
+}

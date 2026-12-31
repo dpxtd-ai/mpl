@@ -1,0 +1,6 @@
+{
+  "name": "Crestview XI Cricket Club",
+  "description": "Official cricket team profile with real-time live score ticker, player career statistics, match schedules, and Firebase cloud scoring ready for GitHub Pages.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

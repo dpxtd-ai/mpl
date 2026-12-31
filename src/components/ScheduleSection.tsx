@@ -1,0 +1,205 @@
+import { useMemo, useState } from 'react';
+import { Calendar, CheckCircle2, ChevronDown, Clock, MapPin, Radio } from 'lucide-react';
+import type { MatchFixture, MatchFormat, MatchStatus } from '../types/cricket';
+
+interface ScheduleSectionProps {
+  matches: MatchFixture[];
+}
+
+type StatusFilter = 'all' | MatchStatus;
+type FormatFilter = 'all' | MatchFormat;
+
+export function ScheduleSection({ matches }: ScheduleSectionProps) {
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [formatFilter, setFormatFilter] = useState<FormatFilter>('all');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    return matches.filter((m) => {
+      if (statusFilter !== 'all' && m.status !== statusFilter) return false;
+      if (formatFilter !== 'all' && m.format !== formatFilter) return false;
+      return true;
+    });
+  }, [matches, statusFilter, formatFilter]);
+
+  const statusMeta = (status: MatchStatus) => {
+    if (status === 'live') {
+      return {
+        label: 'Live',
+        cls: 'text-[#9E2A2B] font-semibold',
+        icon: <Radio className="w-3.5 h-3.5 text-[#9E2A2B]" aria-hidden="true" />,
+      };
+    }
+    if (status === 'completed') {
+      return {
+        label: 'Completed',
+        cls: 'text-[#124E36] font-medium',
+        icon: <CheckCircle2 className="w-3.5 h-3.5 text-[#124E36]" aria-hidden="true" />,
+      };
+    }
+    return {
+      label: 'Upcoming',
+      cls: 'text-[#4B5B54] font-medium',
+      icon: <Clock className="w-3.5 h-3.5 text-[#4B5B54]" aria-hidden="true" />,
+    };
+  };
+
+  return (
+    <section id="schedule" className="bg-white border-b border-[#DCE3DE]">
+      <div className="max-w-[1200px] mx-auto px-6 py-16 lg:py-20 space-y-10">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <p className="text-xs font-medium text-[#4B5B54]">Fixtures & Results</p>
+            <h2 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[#141E1A]">
+              Match Schedule
+            </h2>
+            <p className="text-sm sm:text-base text-[#4B5B54]">
+              Upcoming league fixtures, live matches in progress, and recent results across T20, 50-over, and red-ball calendars.
+            </p>
+          </div>
+          <p className="text-xs font-mono tabular-nums text-[#4B5B54] whitespace-nowrap">
+            {filtered.length} of {matches.length} fixtures shown
+          </p>
+        </div>
+
+        {/* Filter Controls */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#EEF2EF] rounded-md self-start">
+            {(
+              [
+                { id: 'all', label: 'All Matches' },
+                { id: 'live', label: 'Live' },
+                { id: 'upcoming', label: 'Upcoming' },
+                { id: 'completed', label: 'Completed' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setStatusFilter(item.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  statusFilter === item.id
+                    ? 'bg-white text-[#141E1A] shadow-sm'
+                    : 'text-[#4B5B54] hover:text-[#141E1A]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1 p-1 bg-[#EEF2EF] rounded-md self-start sm:self-auto">
+            {(['all', 'T20', 'ODI', 'Test'] as const).map((fmt) => (
+              <button
+                key={fmt}
+                type="button"
+                onClick={() => setFormatFilter(fmt)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  formatFilter === fmt
+                    ? 'bg-white text-[#141E1A] shadow-sm'
+                    : 'text-[#4B5B54] hover:text-[#141E1A]'
+                }`}
+              >
+                {fmt === 'all' ? 'All Formats' : fmt}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Clean Hairline Ledger */}
+        <div className="border-t border-b border-[#DCE3DE] divide-y divide-[#DCE3DE]">
+          {filtered.length === 0 ? (
+            <div className="py-12 text-center text-sm text-[#4B5B54]">
+              No fixtures match the selected status and format filters.
+            </div>
+          ) : (
+            filtered.map((m) => {
+              const meta = statusMeta(m.status);
+              const isExpanded = expandedId === m.id;
+              return (
+                <article key={m.id} className="transition-colors">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(isExpanded ? null : m.id)}
+                    aria-expanded={isExpanded}
+                    className="w-full py-5 px-2 grid grid-cols-1 md:grid-cols-12 gap-4 items-center text-left hover:bg-[#F9FAF9] transition-colors cursor-pointer"
+                  >
+                    <div className="md:col-span-3 space-y-1">
+                      <div className="flex items-center gap-2 text-xs text-[#4B5B54]">
+                        <span className={`inline-flex items-center gap-1.5 ${meta.cls}`}>
+                          {meta.icon}
+                          {meta.label}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{m.format}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{m.isHome ? 'Home' : 'Away'}</span>
+                      </div>
+                      <p className="inline-flex items-center gap-1.5 text-sm font-mono tabular-nums text-[#141E1A]">
+                        <Calendar className="w-3.5 h-3.5 text-[#64756D]" aria-hidden="true" />
+                        <span>{m.date}</span>
+                      </p>
+                    </div>
+
+                    <div className="md:col-span-4 space-y-1">
+                      <h3 className="font-display text-2xl font-bold tracking-tight text-[#141E1A]">
+                        Crestview XI vs {m.opponent}
+                      </h3>
+                      <p className="text-xs text-[#4B5B54]">
+                        {m.series} · {m.time}
+                      </p>
+                    </div>
+
+                    <div className="md:col-span-4 space-y-1">
+                      {m.homeScore || m.opponentScore ? (
+                        <p className="font-mono tabular-nums text-sm font-medium text-[#141E1A]">
+                          CVX {m.homeScore || '—'} · {m.opponentShort} {m.opponentScore || '—'}
+                        </p>
+                      ) : (
+                        <p className="inline-flex items-center gap-1.5 text-sm text-[#4B5B54]">
+                          <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{m.venue}</span>
+                        </p>
+                      )}
+                      {m.resultSummary && (
+                        <p className="text-xs font-medium text-[#124E36]">{m.resultSummary}</p>
+                      )}
+                    </div>
+
+                    <div className="md:col-span-1 flex md:justify-end">
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#4B5B54] transition-transform duration-200 ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="pb-5 px-2 md:pl-[25%] grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs text-[#4B5B54]">
+                      <div>
+                        <span className="block font-medium text-[#141E1A] mb-0.5">Ground</span>
+                        <span>{m.venue}</span>
+                      </div>
+                      <div>
+                        <span className="block font-medium text-[#141E1A] mb-0.5">Toss / Note</span>
+                        <span>{m.tossSummary || 'To be announced'}</span>
+                      </div>
+                      <div>
+                        <span className="block font-medium text-[#141E1A] mb-0.5">
+                          Player of the Match
+                        </span>
+                        <span>{m.playerOfMatch || 'Pending completion'}</span>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
