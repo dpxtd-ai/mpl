@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { ClubHeritage } from './components/ClubHeritage';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
-import { Header } from './components/Header';
+import { Header, type AppView } from './components/Header';
 import { LiveMatchCenter } from './components/LiveMatchCenter';
 import { LiveTicker } from './components/LiveTicker';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -31,6 +30,15 @@ import { auth, BOOTSTRAPPED_ADMIN_EMAIL, testConnection } from './lib/firebase';
 import { subscribeAllAppUsers, subscribeOwnAppUser } from './lib/userAccessService';
 import type { AppUser, LiveScore, MatchFixture, Player, Team, TeamProfile } from './types/cricket';
 
+const VALID_VIEWS: AppView[] = ['home', 'teams', 'players', 'schedule', 'live'];
+
+function viewFromHash(): AppView {
+  const raw = window.location.hash.replace(/^#/, '').toLowerCase();
+  if (raw === 'squad') return 'players';
+  if (VALID_VIEWS.includes(raw as AppView)) return raw as AppView;
+  return 'home';
+}
+
 function CricketApp() {
   const [user, setUser] = useState<User | null>(null);
   const [appUser, setAppUser] = useState<AppUser | null>(null);
@@ -42,6 +50,7 @@ function CricketApp() {
   const [liveScore, setLiveScore] = useState<LiveScore>(DEFAULT_LIVE_SCORE);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
 
+  const [activeView, setActiveView] = useState<AppView>(() => viewFromHash());
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
   const [managerTab, setManagerTab] = useState<ManagerTab>('teams');
@@ -82,6 +91,11 @@ function CricketApp() {
       }
     });
 
+    const onHashChange = () => {
+      setActiveView(viewFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+
     return () => {
       unsubAuth();
       unsubProfile();
@@ -89,6 +103,7 @@ function CricketApp() {
       unsubPlayers();
       unsubMatches();
       unsubLive();
+      window.removeEventListener('hashchange', onHashChange);
     };
   }, []);
 
@@ -113,54 +128,67 @@ function CricketApp() {
     return () => unsubOwn();
   }, [user]);
 
+  const navigate = (view: AppView) => {
+    setActiveView(view);
+    window.location.hash = view === 'home' ? '' : view;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
   const openManager = (tab: ManagerTab = 'teams') => {
     setManagerTab(tab);
     setManagerOpen(true);
   };
 
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setManagerOpen(false);
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F8F6] text-[#141E1A]">
-      <Header onOpenManager={() => openManager('teams')} />
+    <div className="min-h-dvh flex flex-col bg-[#F6F8F6] text-[#141E1A] w-full">
+      <Header
+        activeView={activeView}
+        onNavigate={navigate}
+        onOpenManager={() => openManager('teams')}
+        isSignedIn={Boolean(user)}
+        onSignOut={() => void handleSignOut()}
+      />
       <LiveTicker live={liveScore} matches={matches} teams={teams} />
 
-      <main className="flex-1">
-        <TeamHero
-          profile={profile}
-          live={liveScore}
-          teams={teams}
-          players={players}
-          matches={matches}
-          isLiveSynced={isLiveSynced}
-        />
-        <TeamsSection
-          teams={teams}
-          players={players}
-          onSelectPlayer={setSelectedPlayer}
-          onOpenTeamManager={() => openManager('teams')}
-        />
-        <SquadSection
-          players={players}
-          teams={teams}
-          onSelectPlayer={setSelectedPlayer}
-          onOpenRegister={() => openManager('register')}
-        />
-        <ScheduleSection
-          matches={matches}
-          onOpenScheduleManager={() => openManager('schedule')}
-        />
-        <LiveMatchCenter
-          live={liveScore}
-          isLiveSynced={isLiveSynced}
-          onOpenSchedule={() => openManager('schedule')}
-        />
-        <ClubHeritage profile={profile} />
+      <main className="flex-1 w-full">
+        {activeView === 'home' && <TeamHero profile={profile} />}
+        {activeView === 'teams' && (
+          <TeamsSection
+            teams={teams}
+            players={players}
+            onSelectPlayer={setSelectedPlayer}
+            onOpenTeamManager={() => openManager('teams')}
+          />
+        )}
+        {activeView === 'players' && (
+          <SquadSection
+            players={players}
+            teams={teams}
+            onSelectPlayer={setSelectedPlayer}
+            onOpenRegister={() => openManager('register')}
+          />
+        )}
+        {activeView === 'schedule' && (
+          <ScheduleSection
+            matches={matches}
+            onOpenScheduleManager={() => openManager('schedule')}
+          />
+        )}
+        {activeView === 'live' && (
+          <LiveMatchCenter
+            live={liveScore}
+            isLiveSynced={isLiveSynced}
+            onOpenSchedule={() => openManager('schedule')}
+          />
+        )}
       </main>
 
-      <Footer
-        clubName={profile.name}
-        homeGround={profile.homeGround}
-        city={profile.city}
-      />
+      <Footer clubName={profile.name} />
 
       <PlayerDrawer player={selectedPlayer} onClose={() => setSelectedPlayer(null)} />
 

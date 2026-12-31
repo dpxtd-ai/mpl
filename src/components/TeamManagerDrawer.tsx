@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
-import { signInWithEmailAndPassword, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { signInWithEmailAndPassword, signInWithPopup, type User } from 'firebase/auth';
 import {
   ArrowLeftRight,
   Gavel,
-  LogOut,
   Plus,
   Radio,
-  RotateCcw,
   Trash2,
   Upload,
   User as UserIcon,
@@ -21,7 +19,6 @@ import {
   removeMatchFixture,
   removePlayer,
   removeTeam,
-  resetToCleanTeams,
   sanitizeId,
   saveLiveScore,
   saveMatchFixture,
@@ -210,7 +207,6 @@ export function TeamManagerDrawer({
     setFeedback(null);
     try {
       await signInWithPopup(auth, googleProvider);
-      showNotice('ok', 'Signed in as league administrator.');
     } catch (err) {
       const code =
         err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
@@ -241,7 +237,6 @@ export function TeamManagerDrawer({
       const email = usernameToEmail(staffUsername);
       await signInWithEmailAndPassword(auth, email, staffPassword);
       setStaffPassword('');
-      showNotice('ok', `Signed in as ${staffUsername.trim().toLowerCase()}.`);
     } catch (err) {
       const code =
         err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
@@ -262,34 +257,6 @@ export function TeamManagerDrawer({
       } else {
         showNotice('err', err instanceof Error ? err.message : 'Login failed.');
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    setBusy(true);
-    try {
-      await signOut(auth);
-      showNotice('ok', 'Signed out.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleResetClean = async () => {
-    if (!isAdmin) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      await resetToCleanTeams();
-      setAuctionPlayerId('');
-      showNotice(
-        'ok',
-        'Cleared old dummy players & matches. Reset to 4 clean teams: Challengers11, Gaodevi11, Royal Strikers, Mavericks XI.'
-      );
-    } catch (err) {
-      showNotice('err', err instanceof Error ? err.message : 'Reset failed.');
     } finally {
       setBusy(false);
     }
@@ -604,137 +571,91 @@ export function TeamManagerDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[1px]"
-      onClick={onClose}
+      className="fixed inset-0 z-50 bg-white w-full h-dvh flex flex-col overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Manage League"
     >
-      <div
-        className="w-full max-w-2xl bg-white h-dvh overflow-hidden border-l border-[#DCE3DE] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-6 py-4 border-b border-[#DCE3DE] flex items-center justify-between gap-4 bg-white z-10 shrink-0">
-          <div>
-            <h2 className="font-display text-2xl font-bold tracking-tight text-[#141E1A]">
-              Manage League &amp; Auction
-            </h2>
-            <p className="text-xs text-[#4B5B54]">
-              {isLiveSynced
-                ? 'Connected to live Firebase database'
-                : 'Previewing 4 clean teams — sign in & click Reset to sync'}
-            </p>
-          </div>
+      <div className="border-b border-[#DCE3DE] bg-white z-10 shrink-0 w-full">
+        <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <h2 className="font-display text-2xl font-bold tracking-tight text-[#141E1A]">
+            Manage League &amp; Auction
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close manager drawer"
+            aria-label="Close manager view"
             className="w-10 h-10 inline-flex items-center justify-center rounded-md text-[#4B5B54] hover:text-[#141E1A] hover:bg-[#F1F4F2] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+      </div>
 
-        {/* Auth & Reset bar */}
-        <div className="px-6 py-4 bg-[#F6F8F6] border-b border-[#DCE3DE] shrink-0">
-          {user ? (
+      {/* Login bar (only shown when signed out) */}
+      {!user && (
+        <div className="bg-[#F6F8F6] border-b border-[#DCE3DE] shrink-0 w-full">
+          <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs">
-                <p className="font-medium text-[#141E1A]">
-                  {appUser?.displayName || user.displayName || user.email}
-                  {appUser?.username ? (
-                    <span className="ml-1.5 font-mono text-[#4B5B54]">@{appUser.username}</span>
-                  ) : null}
-                </p>
-                <p className="text-[#4B5B54]">
-                  {isAdmin
-                    ? 'Authorized league admin (Google)'
-                    : isActiveStaff && hasAnyStaffPerm
-                      ? 'Staff member — menu access granted'
-                      : 'Signed in (no edit menus assigned yet)'}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {isAdmin && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleResetClean}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                    Clear Dummy &amp; Keep 4 Teams
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleSignOut}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#CBD5CE] bg-white text-[#141E1A] rounded-md hover:bg-[#F1F4F2] cursor-pointer whitespace-nowrap"
-                >
-                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                  Sign Out
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-[#4B5B54]">
-                  <strong className="text-[#141E1A]">Admin:</strong> sign in with Google account
-                </p>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleSignIn}
-                  className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  Admin Google Sign-In
-                </button>
-              </div>
-
-              <form
-                onSubmit={handleStaffSignIn}
-                className="pt-3 border-t border-[#DCE3DE] grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center"
+              <p className="text-xs text-[#4B5B54]">
+                <strong className="text-[#141E1A]">Admin:</strong> sign in with Google account
+              </p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleSignIn}
+                className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
               >
-                <input
-                  required
-                  disabled={busy}
-                  autoComplete="username"
-                  value={staffUsername}
-                  onChange={(e) => setStaffUsername(e.target.value)}
-                  placeholder="Staff username"
-                  className="px-3 py-2 text-xs font-mono bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
-                />
-                <input
-                  required
-                  disabled={busy}
-                  type="password"
-                  autoComplete="current-password"
-                  value={staffPassword}
-                  onChange={(e) => setStaffPassword(e.target.value)}
-                  placeholder="Password"
-                  className="px-3 py-2 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="px-4 py-2 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  Staff Login
-                </button>
-              </form>
+                Admin Google Sign-In
+              </button>
             </div>
-          )}
-        </div>
 
-        {/* Navigation tabs */}
-        <div className="px-6 pt-2 border-b border-[#DCE3DE] flex items-center gap-1 overflow-x-auto overflow-y-hidden shrink-0">
+            <form
+              onSubmit={handleStaffSignIn}
+              className="pt-3 border-t border-[#DCE3DE] grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center"
+            >
+              <input
+                required
+                disabled={busy}
+                autoComplete="username"
+                value={staffUsername}
+                onChange={(e) => setStaffUsername(e.target.value)}
+                placeholder="Staff username"
+                className="px-3 py-2 text-xs font-mono bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+              />
+              <input
+                required
+                disabled={busy}
+                type="password"
+                autoComplete="current-password"
+                value={staffPassword}
+                onChange={(e) => setStaffPassword(e.target.value)}
+                placeholder="Password"
+                className="px-3 py-2 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-4 py-2 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                Staff Login
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Navigation tabs */}
+      <div className="border-b border-[#DCE3DE] shrink-0 w-full bg-white">
+        <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 pt-1 flex items-center gap-1 overflow-x-auto overflow-y-hidden">
           {visibleTabs.map((item) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
+              onClick={() => {
+                setFeedback(null);
+                setTab(item.id);
+              }}
               className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 tab === item.id
                   ? 'border-[#124E36] text-[#141E1A]'
@@ -745,20 +666,32 @@ export function TeamManagerDrawer({
             </button>
           ))}
         </div>
+      </div>
 
-        {feedback && (
+      {feedback && (
+        <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 pt-3 shrink-0">
           <div
-            className={`mx-6 mt-3 px-3.5 py-2.5 text-xs rounded-md border shrink-0 ${
+            className={`px-3.5 py-2.5 text-xs rounded-md border flex items-center justify-between gap-3 ${
               feedback.type === 'ok'
                 ? 'bg-[#EEF6F2] border-[#BDD8C9] text-[#124E36]'
                 : 'bg-[#FDF2F2] border-[#EFC6C6] text-[#9E2A2B]'
             }`}
           >
-            {feedback.text}
+            <span>{feedback.text}</span>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              aria-label="Dismiss message"
+              className="p-0.5 hover:opacity-70 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
-        )}
+        </div>
+      )}
 
-        <div className="p-6 pb-12 flex-1 min-h-0 overflow-y-auto scroll-pane space-y-6">
+      <div className="flex-1 min-h-0 overflow-y-auto scroll-pane w-full">
+        <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 py-6 pb-16 space-y-6">
           {/* 1. TEAMS */}
           {tab === 'teams' && (
             <div className="space-y-6">

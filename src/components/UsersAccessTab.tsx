@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { Trash2, UserPlus } from 'lucide-react';
 import {
   createStaffUser,
   removeStaffUserAccess,
@@ -121,15 +121,6 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
 
   return (
     <div className="space-y-6">
-      <div className="p-3.5 rounded-md bg-[#F6F8F6] border border-[#DCE3DE] flex items-start gap-2.5 text-xs text-[#4B5B54] leading-relaxed">
-        <ShieldCheck className="w-4 h-4 text-[#124E36] shrink-0 mt-0.5" aria-hidden="true" />
-        <p>
-          Create staff accounts with username &amp; password and pick which menus each user can manage.
-          Make sure <strong className="text-[#141E1A]">Email/Password</strong> sign-in is enabled in
-          Firebase Console → Authentication → Sign-in method.
-        </p>
-      </div>
-
       <form onSubmit={handleCreateUser} className="space-y-4 pb-6 border-b border-[#DCE3DE]">
         <p className="text-xs font-semibold text-[#141E1A]">Register new user &amp; assign menu access</p>
 
