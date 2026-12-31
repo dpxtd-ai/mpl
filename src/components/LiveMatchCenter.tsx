@@ -13,11 +13,17 @@ interface LiveMatchCenterProps {
   live: LiveScore;
   isLiveSynced: boolean;
   onOpenSchedule: () => void;
+  canSchedule?: boolean;
 }
 
 type ScoreTab = 'scorecard' | 'commentary' | 'info';
 
-export function LiveMatchCenter({ live, isLiveSynced, onOpenSchedule }: LiveMatchCenterProps) {
+export function LiveMatchCenter({
+  live,
+  isLiveSynced,
+  onOpenSchedule,
+  canSchedule = false,
+}: LiveMatchCenterProps) {
   const [tab, setTab] = useState<ScoreTab>('scorecard');
 
   const isStandby = live.status === 'upcoming';
@@ -108,13 +114,15 @@ export function LiveMatchCenter({ live, isLiveSynced, onOpenSchedule }: LiveMatc
                 Once a fixture is created under Schedule, click <strong className="text-white">Start Live</strong> to broadcast real-time ball-by-ball updates to every viewer.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onOpenSchedule}
-              className="px-5 py-2.5 text-sm font-medium bg-white text-[#0D261C] rounded-md hover:bg-[#E7EFEA] transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
-            >
-              Schedule a Match
-            </button>
+            {canSchedule && (
+              <button
+                type="button"
+                onClick={onOpenSchedule}
+                className="px-5 py-2.5 text-sm font-medium bg-white text-[#0D261C] rounded-md hover:bg-[#E7EFEA] transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+              >
+                Schedule a Match
+              </button>
+            )}
           </div>
         ) : (
           <>

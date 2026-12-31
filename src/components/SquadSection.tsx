@@ -7,6 +7,7 @@ interface SquadSectionProps {
   teams: Team[];
   onSelectPlayer: (player: Player) => void;
   onOpenRegister: () => void;
+  canRegister?: boolean;
 }
 
 type RoleFilter = 'all' | PlayerRole;
@@ -25,6 +26,7 @@ export function SquadSection({
   teams,
   onSelectPlayer,
   onOpenRegister,
+  canRegister = false,
 }: SquadSectionProps) {
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -80,13 +82,15 @@ export function SquadSection({
             <p className="text-xs font-mono tabular-nums text-[#4B5B54] whitespace-nowrap">
               {players.length} registered
             </p>
-            <button
-              type="button"
-              onClick={onOpenRegister}
-              className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              Register Player
-            </button>
+            {canRegister && (
+              <button
+                type="button"
+                onClick={onOpenRegister}
+                className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Register Player
+              </button>
+            )}
           </div>
         </div>
 

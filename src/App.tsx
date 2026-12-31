@@ -144,6 +144,15 @@ function CricketApp() {
     setManagerOpen(false);
   };
 
+  const isAdmin =
+    Boolean(user) &&
+    user?.email === BOOTSTRAPPED_ADMIN_EMAIL &&
+    user?.emailVerified === true;
+  const isActiveStaff = Boolean(user) && !isAdmin && Boolean(appUser?.active);
+  const canTeams = isAdmin || (isActiveStaff && Boolean(appUser?.canTeams));
+  const canRegister = isAdmin || (isActiveStaff && Boolean(appUser?.canRegister));
+  const canSchedule = isAdmin || (isActiveStaff && Boolean(appUser?.canSchedule));
+
   return (
     <div className="min-h-dvh flex flex-col bg-[#F6F8F6] text-[#141E1A] w-full">
       <Header
@@ -163,6 +172,7 @@ function CricketApp() {
             players={players}
             onSelectPlayer={setSelectedPlayer}
             onOpenTeamManager={() => openManager('teams')}
+            canManage={canTeams}
           />
         )}
         {activeView === 'players' && (
@@ -171,12 +181,14 @@ function CricketApp() {
             teams={teams}
             onSelectPlayer={setSelectedPlayer}
             onOpenRegister={() => openManager('register')}
+            canRegister={canRegister}
           />
         )}
         {activeView === 'schedule' && (
           <ScheduleSection
             matches={matches}
             onOpenScheduleManager={() => openManager('schedule')}
+            canSchedule={canSchedule}
           />
         )}
         {activeView === 'live' && (
@@ -184,6 +196,7 @@ function CricketApp() {
             live={liveScore}
             isLiveSynced={isLiveSynced}
             onOpenSchedule={() => openManager('schedule')}
+            canSchedule={canSchedule}
           />
         )}
       </main>

@@ -181,13 +181,7 @@ export function TeamManagerDrawer({
           ...(canSchedule ? [{ id: 'schedule' as const, label: 'Schedule' }] : []),
           ...(canScorer ? [{ id: 'scorer' as const, label: 'Live Scorer' }] : []),
         ]
-      : [
-          { id: 'teams', label: 'Teams' },
-          { id: 'register', label: 'Register Player' },
-          { id: 'auction', label: 'Auction' },
-          { id: 'schedule', label: 'Schedule' },
-          { id: 'scorer', label: 'Live Scorer' },
-        ];
+      : [];
 
   useEffect(() => {
     if (!open || visibleTabs.length === 0) return;
@@ -592,82 +586,6 @@ export function TeamManagerDrawer({
         </div>
       </div>
 
-      {/* Login bar (only shown when signed out) */}
-      {!user && (
-        <div className="bg-[#F6F8F6] border-b border-[#DCE3DE] shrink-0 w-full">
-          <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 py-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-[#4B5B54]">
-                <strong className="text-[#141E1A]">Admin:</strong> sign in with Google account
-              </p>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleSignIn}
-                className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
-              >
-                Admin Google Sign-In
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleStaffSignIn}
-              className="pt-3 border-t border-[#DCE3DE] grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center"
-            >
-              <input
-                required
-                disabled={busy}
-                autoComplete="username"
-                value={staffUsername}
-                onChange={(e) => setStaffUsername(e.target.value)}
-                placeholder="Staff username"
-                className="px-3 py-2 text-xs font-mono bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
-              />
-              <input
-                required
-                disabled={busy}
-                type="password"
-                autoComplete="current-password"
-                value={staffPassword}
-                onChange={(e) => setStaffPassword(e.target.value)}
-                placeholder="Password"
-                className="px-3 py-2 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
-              />
-              <button
-                type="submit"
-                disabled={busy}
-                className="px-4 py-2 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-50 cursor-pointer whitespace-nowrap"
-              >
-                Staff Login
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Navigation tabs */}
-      <div className="border-b border-[#DCE3DE] shrink-0 w-full bg-white">
-        <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 pt-1 flex items-center gap-1 overflow-x-auto overflow-y-hidden">
-          {visibleTabs.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setFeedback(null);
-                setTab(item.id);
-              }}
-              className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                tab === item.id
-                  ? 'border-[#124E36] text-[#141E1A]'
-                  : 'border-transparent text-[#4B5B54] hover:text-[#141E1A]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
       {feedback && (
         <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 pt-3 shrink-0">
           <div
@@ -690,10 +608,107 @@ export function TeamManagerDrawer({
         </div>
       )}
 
-      <div className="flex-1 min-h-0 overflow-y-auto scroll-pane w-full">
-        <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 py-6 pb-16 space-y-6">
-          {/* 1. TEAMS */}
-          {tab === 'teams' && (
+      {!user ? (
+        <div className="flex-1 min-h-0 overflow-y-auto scroll-pane w-full bg-[#F6F8F6]">
+          <div className="max-w-md w-full mx-auto px-4 sm:px-6 py-12 sm:py-20">
+            <div className="bg-white border border-[#DCE3DE] rounded-xl p-6 sm:p-8 space-y-6">
+              <div className="space-y-1">
+                <h3 className="font-display text-2xl font-bold tracking-tight text-[#141E1A]">
+                  Sign In
+                </h3>
+                <p className="text-xs text-[#4B5B54]">
+                  Choose Admin Google login or Staff username and password.
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                <p className="text-xs font-medium text-[#141E1A]">Admin</p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleSignIn}
+                  className="w-full py-2.5 px-4 text-sm font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Admin Google Sign-In
+                </button>
+              </div>
+
+              <div className="border-t border-[#EDF1EE] pt-5 space-y-3">
+                <p className="text-xs font-medium text-[#141E1A]">Staff</p>
+                <form onSubmit={handleStaffSignIn} className="space-y-3">
+                  <input
+                    required
+                    disabled={busy}
+                    autoComplete="username"
+                    value={staffUsername}
+                    onChange={(e) => setStaffUsername(e.target.value)}
+                    placeholder="Staff username"
+                    className="w-full px-3 py-2.5 text-sm font-mono bg-white border border-[#DCE3DE] rounded-md text-[#141E1A] focus:outline-none focus:border-[#124E36]"
+                  />
+                  <input
+                    required
+                    disabled={busy}
+                    type="password"
+                    autoComplete="current-password"
+                    value={staffPassword}
+                    onChange={(e) => setStaffPassword(e.target.value)}
+                    placeholder="Password"
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-[#DCE3DE] rounded-md text-[#141E1A] focus:outline-none focus:border-[#124E36]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full py-2.5 px-4 text-sm font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Staff Login
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : visibleTabs.length === 0 ? (
+        <div className="flex-1 min-h-0 overflow-y-auto scroll-pane w-full bg-[#F6F8F6]">
+          <div className="max-w-md w-full mx-auto px-4 sm:px-6 py-16">
+            <div className="bg-white border border-[#DCE3DE] rounded-xl p-6 text-center space-y-2">
+              <p className="font-display text-xl font-bold text-[#141E1A]">
+                No menu access assigned
+              </p>
+              <p className="text-xs text-[#4B5B54]">
+                Contact the league admin to assign menu permissions to your account.
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Navigation tabs */}
+          <div className="border-b border-[#DCE3DE] shrink-0 w-full bg-white">
+            <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 pt-1 flex items-center gap-1 overflow-x-auto overflow-y-hidden">
+              {visibleTabs.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setFeedback(null);
+                    setTab(item.id);
+                  }}
+                  className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    tab === item.id
+                      ? 'border-[#124E36] text-[#141E1A]'
+                      : 'border-transparent text-[#4B5B54] hover:text-[#141E1A]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto scroll-pane w-full">
+            <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 py-6 pb-16 space-y-6">
+              {/* 1. TEAMS */}
+              {tab === 'teams' && canTeams && (
             <div className="space-y-6">
               <form onSubmit={handleCreateTeam} className="space-y-3 pb-6 border-b border-[#DCE3DE]">
                 <p className="text-xs font-medium text-[#141E1A]">
@@ -785,7 +800,7 @@ export function TeamManagerDrawer({
           )}
 
           {/* 2. REGISTER PLAYER WITH PHOTO */}
-          {tab === 'register' && (
+          {tab === 'register' && canRegister && (
             <div className="space-y-6">
               <form
                 onSubmit={handleRegisterPlayer}
@@ -968,7 +983,7 @@ export function TeamManagerDrawer({
           )}
 
           {/* 3. AUCTION ASSIGNMENT & CREDIT DEDUCTION */}
-          {tab === 'auction' && (
+          {tab === 'auction' && canAuction && (
             <div className="space-y-6">
               <form
                 onSubmit={handleSellPlayer}
@@ -1100,7 +1115,7 @@ export function TeamManagerDrawer({
           )}
 
           {/* 4. SCHEDULE TEAM-VS-TEAM MATCH */}
-          {tab === 'schedule' && (
+          {tab === 'schedule' && canSchedule && (
             <div className="space-y-6">
               <form
                 onSubmit={handleScheduleMatch}
@@ -1293,7 +1308,7 @@ export function TeamManagerDrawer({
           )}
 
           {/* 5. LIVE SCORER */}
-          {tab === 'scorer' && (
+          {tab === 'scorer' && canScorer && (
             <div className="space-y-6">
               <div className="p-4 bg-[#0D261C] text-white rounded-md flex items-baseline justify-between gap-4">
                 <div>
@@ -1455,8 +1470,10 @@ export function TeamManagerDrawer({
               showNotice={showNotice}
             />
           )}
-        </div>
-      </div>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

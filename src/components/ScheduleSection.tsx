@@ -5,12 +5,17 @@ import type { MatchFixture, MatchFormat, MatchStatus } from '../types/cricket';
 interface ScheduleSectionProps {
   matches: MatchFixture[];
   onOpenScheduleManager: () => void;
+  canSchedule?: boolean;
 }
 
 type StatusFilter = 'all' | MatchStatus;
 type FormatFilter = 'all' | MatchFormat;
 
-export function ScheduleSection({ matches, onOpenScheduleManager }: ScheduleSectionProps) {
+export function ScheduleSection({
+  matches,
+  onOpenScheduleManager,
+  canSchedule = false,
+}: ScheduleSectionProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -62,13 +67,15 @@ export function ScheduleSection({ matches, onOpenScheduleManager }: ScheduleSect
             <p className="text-xs font-mono tabular-nums text-[#4B5B54] whitespace-nowrap">
               {filtered.length} of {matches.length} fixtures shown
             </p>
-            <button
-              type="button"
-              onClick={onOpenScheduleManager}
-              className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              Schedule Match
-            </button>
+            {canSchedule && (
+              <button
+                type="button"
+                onClick={onOpenScheduleManager}
+                className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Schedule Match
+              </button>
+            )}
           </div>
         </div>
 

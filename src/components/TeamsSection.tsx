@@ -7,6 +7,7 @@ interface TeamsSectionProps {
   players: Player[];
   onSelectPlayer: (player: Player) => void;
   onOpenTeamManager: () => void;
+  canManage?: boolean;
 }
 
 export function TeamsSection({
@@ -14,6 +15,7 @@ export function TeamsSection({
   players,
   onSelectPlayer,
   onOpenTeamManager,
+  canManage = false,
 }: TeamsSectionProps) {
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
 
@@ -30,13 +32,15 @@ export function TeamsSection({
               Every team bids from its remaining auction points credit. When a player is sold, their winning bid deducts automatically from the buying team’s balance.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenTeamManager}
-            className="self-start md:self-auto px-4 py-2 text-xs font-medium border border-[#CBD5CE] text-[#141E1A] rounded-md hover:border-[#124E36] hover:text-[#124E36] transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Manage Teams
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={onOpenTeamManager}
+              className="self-start md:self-auto px-4 py-2 text-xs font-medium border border-[#CBD5CE] text-[#141E1A] rounded-md hover:border-[#124E36] hover:text-[#124E36] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Manage Teams
+            </button>
+          )}
         </div>
 
         {teams.length === 0 ? (

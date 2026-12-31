@@ -16,7 +16,7 @@ const NAV_LINKS: Array<{ label: string; view: AppView }> = [
   { label: 'Teams', view: 'teams' },
   { label: 'Players', view: 'players' },
   { label: 'Schedule', view: 'schedule' },
-  { label: 'Live Center', view: 'live' },
+  { label: 'Live', view: 'live' },
 ];
 
 export function Header({
