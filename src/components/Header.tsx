@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Menu, X } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   onOpenManager: () => void;
@@ -20,9 +21,9 @@ export function Header({ onOpenManager }: HeaderProps) {
       <div className="max-w-[1200px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
         <a
           href="#overview"
-          className="font-display text-2xl font-bold tracking-tight text-[#141E1A] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#124E36]"
+          className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#141E1A] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#124E36]"
         >
-          Crestview League
+          Mothewada Premier League
         </a>
 
         <nav
@@ -40,7 +41,10 @@ export function Header({ onOpenManager }: HeaderProps) {
           ))}
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="hidden md:block">
+            <PWAInstallButton compact />
+          </div>
           <button
             type="button"
             onClick={onOpenManager}
@@ -72,16 +76,19 @@ export function Header({ onOpenManager }: HeaderProps) {
               {link.label}
             </a>
           ))}
-          <button
-            type="button"
-            onClick={() => {
-              setMobileOpen(false);
-              onOpenManager();
-            }}
-            className="mt-2 w-full py-2.5 px-4 text-sm font-medium text-white bg-[#124E36] rounded-md hover:bg-[#0D3C2A] transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Manage League
-          </button>
+          <div className="flex flex-col gap-2 pt-2">
+            <PWAInstallButton className="w-full py-2.5" />
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onOpenManager();
+              }}
+              className="w-full py-2.5 px-4 text-sm font-medium text-white bg-[#124E36] rounded-md hover:bg-[#0D3C2A] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Manage League
+            </button>
+          </div>
         </div>
       )}
     </header>

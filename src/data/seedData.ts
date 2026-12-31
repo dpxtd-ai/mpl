@@ -2,7 +2,7 @@ import type { LiveScore, MatchFixture, Player, Team, TeamProfile } from '../type
 
 export const DEFAULT_TEAM_PROFILE: TeamProfile = {
   id: 'club',
-  name: 'Crestview Premier League',
+  name: 'Mothewada Premier League',
   tagline:
     'Community Overarm and Underarm cricket league featuring player registration auctions, team points purses, live scoring, and scheduled fixtures.',
   founded: 2026,
@@ -76,7 +76,7 @@ export const DEFAULT_MATCHES: MatchFixture[] = [];
 export const DEFAULT_LIVE_SCORE: LiveScore = {
   id: 'current',
   matchTitle: 'No Live Match Scheduled',
-  series: 'Crestview Premier League',
+  series: 'Mothewada Premier League',
   format: 'Overarm',
   venue: 'Greenfield Oval',
   status: 'upcoming',

@@ -135,6 +135,21 @@ export interface LiveScore {
   isPublic: boolean;
 }
 
+export interface AppUser {
+  uid: string;
+  username: string;
+  displayName: string;
+  email: string;
+  role: 'staff';
+  canTeams: boolean;
+  canRegister: boolean;
+  canAuction: boolean;
+  canSchedule: boolean;
+  canScorer: boolean;
+  active: boolean;
+  createdBy: string;
+}
+
 export const FIELD_LIMITS = {
   NAME_MAX: 80,
   SHORT_MAX: 6,

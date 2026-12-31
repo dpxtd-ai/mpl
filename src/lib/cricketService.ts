@@ -82,7 +82,7 @@ export function calcEconomy(runs: number, legalBalls: number): string {
 
 /**
  * Compress an uploaded player photo on-device to a crisp 240x240 JPEG data URL
- * so it fits comfortably within Firestore document size limits and works on GitHub Pages.
+ * so it fits comfortably within Firestore document size limits.
  */
 export async function compressPlayerPhoto(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {

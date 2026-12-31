@@ -37,6 +37,36 @@ service cloud.firestore {
       );
     }
 
+    function userAccessDoc() {
+      return get(/databases/$(database)/documents/appUsers/$(request.auth.uid)).data;
+    }
+
+    function isActiveStaff() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/appUsers/$(request.auth.uid))
+        && userAccessDoc().active == true;
+    }
+
+    function canManageTeams() {
+      return isAdmin() || (isActiveStaff() && userAccessDoc().canTeams == true);
+    }
+
+    function canRegisterPlayer() {
+      return isAdmin() || (isActiveStaff() && userAccessDoc().canRegister == true);
+    }
+
+    function canManageAuction() {
+      return isAdmin() || (isActiveStaff() && userAccessDoc().canAuction == true);
+    }
+
+    function canManageSchedule() {
+      return isAdmin() || (isActiveStaff() && userAccessDoc().canSchedule == true);
+    }
+
+    function canManageScorer() {
+      return isAdmin() || (isActiveStaff() && userAccessDoc().canScorer == true);
+    }
+
     function isShortString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -276,6 +306,35 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAppUser(data) {
+      return data.keys().hasAll([
+        'username', 'displayName', 'email', 'role',
+        'canTeams', 'canRegister', 'canAuction', 'canSchedule', 'canScorer',
+        'active', 'createdBy', 'updatedBy', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'username', 'displayName', 'email', 'role',
+        'canTeams', 'canRegister', 'canAuction', 'canSchedule', 'canScorer',
+        'active', 'createdBy', 'updatedBy', 'updatedAt'
+      ])
+      && isShortString(data.username, 3, 32)
+      && data.username.matches('^[a-z0-9_.-]+$')
+      && isShortString(data.displayName, 1, 80)
+      && isShortString(data.email, 5, 120)
+      && data.role == 'staff'
+      && data.canTeams is bool
+      && data.canRegister is bool
+      && data.canAuction is bool
+      && data.canSchedule is bool
+      && data.canScorer is bool
+      && data.active is bool
+      && isShortString(data.createdBy, 1, 128)
+      && isShortString(data.updatedBy, 1, 128)
+      && data.updatedBy == request.auth.uid
+      && data.updatedAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
     // --- Collection Rules ---
 
     match /teamProfile/{profileId} {
@@ -297,58 +356,66 @@ service cloud.firestore {
     match /teams/{teamId} {
       allow get: if isValidId(teamId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
-      allow create: if isValidId(teamId) && isAdmin() && isValidTeam(incoming());
+      allow create: if isValidId(teamId) && isValidTeam(incoming()) && canManageTeams();
       allow update: if isValidId(teamId)
-        && isAdmin()
         && isValidTeam(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'shortCode', 'ownerName', 'totalPoints', 'remainingPoints',
-          'playersCount', 'isPublic', 'updatedBy', 'updatedAt'
-        ]);
-      allow delete: if isValidId(teamId) && isAdmin();
+        && (
+          (canManageTeams() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'shortCode', 'ownerName', 'totalPoints', 'remainingPoints',
+            'playersCount', 'isPublic', 'updatedBy', 'updatedAt'
+          ])) ||
+          (canManageAuction() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'remainingPoints', 'playersCount', 'updatedBy', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(teamId) && canManageTeams();
     }
 
     match /players/{playerId} {
       allow get: if isValidId(playerId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
-      allow create: if isValidId(playerId) && isAdmin() && isValidPlayer(incoming());
+      allow create: if isValidId(playerId) && isValidPlayer(incoming()) && canRegisterPlayer();
       allow update: if isValidId(playerId)
-        && isAdmin()
         && isValidPlayer(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'jerseyNumber', 'role', 'battingStyle', 'bowlingStyle',
-          'photoUrl', 'basePoints', 'soldPoints', 'auctionStatus', 'teamId', 'teamName',
-          'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
-          'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
-          'catches', 'isCaptain', 'recentScores', 'bio',
-          'isPublic', 'updatedBy', 'updatedAt'
-        ]);
-      allow delete: if isValidId(playerId) && isAdmin();
+        && (
+          (canRegisterPlayer() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'jerseyNumber', 'role', 'battingStyle', 'bowlingStyle',
+            'photoUrl', 'basePoints', 'soldPoints', 'auctionStatus', 'teamId', 'teamName',
+            'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
+            'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
+            'catches', 'isCaptain', 'recentScores', 'bio',
+            'isPublic', 'updatedBy', 'updatedAt'
+          ])) ||
+          (canManageAuction() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'soldPoints', 'auctionStatus', 'teamId', 'teamName', 'updatedBy', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(playerId) && canRegisterPlayer();
     }
 
     match /matches/{matchId} {
       allow get: if isValidId(matchId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
-      allow create: if isValidId(matchId) && isAdmin() && isValidMatchFixture(incoming());
+      allow create: if isValidId(matchId) && isValidMatchFixture(incoming()) && canManageSchedule();
       allow update: if isValidId(matchId)
-        && isAdmin()
         && isValidMatchFixture(incoming())
+        && canManageSchedule()
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'teamAId', 'teamAName', 'teamAShort', 'teamBId', 'teamBName', 'teamBShort',
           'format', 'overs', 'date', 'time', 'venue', 'status', 'series',
           'teamAScore', 'teamBScore', 'resultSummary', 'tossSummary',
           'playerOfMatch', 'sortOrder', 'isPublic', 'updatedBy', 'updatedAt'
         ]);
-      allow delete: if isValidId(matchId) && isAdmin();
+      allow delete: if isValidId(matchId) && canManageSchedule();
     }
 
     match /liveScore/{matchId} {
       allow get: if isValidId(matchId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
-      allow create: if isValidId(matchId) && isAdmin() && isValidLiveScore(incoming());
+      allow create: if isValidId(matchId) && isValidLiveScore(incoming()) && (canManageScorer() || canManageSchedule());
       allow update: if isValidId(matchId)
-        && isAdmin()
         && isValidLiveScore(incoming())
+        && (canManageScorer() || canManageSchedule())
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote',
           'battingTeam', 'battingShort', 'bowlingTeam', 'bowlingShort',
@@ -373,6 +440,26 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName'])
         && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(userId) && isBootstrappedAdmin();
+    }
+
+    match /appUsers/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isAdmin()
+        && isValidAppUser(incoming())
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(userId)
+        && isAdmin()
+        && isValidAppUser(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().username == existing().username
+        && incoming().email == existing().email
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'canTeams', 'canRegister', 'canAuction',
+          'canSchedule', 'canScorer', 'active', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isAdmin();
     }
   }
 }

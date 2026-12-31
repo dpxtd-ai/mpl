@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { signInWithPopup, signOut, type User } from 'firebase/auth';
+import { signInWithEmailAndPassword, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   ArrowLeftRight,
   Gavel,
@@ -28,8 +28,10 @@ import {
   savePlayer,
   saveTeam,
 } from '../lib/cricketService';
-import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../lib/firebase';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider, usernameToEmail } from '../lib/firebase';
+import { UsersAccessTab } from './UsersAccessTab';
 import type {
+  AppUser,
   LiveMatchStatus,
   LiveScore,
   MatchFixture,
@@ -40,13 +42,15 @@ import type {
   Team,
 } from '../types/cricket';
 
-export type ManagerTab = 'teams' | 'register' | 'auction' | 'schedule' | 'scorer' | 'deploy';
+export type ManagerTab = 'teams' | 'register' | 'auction' | 'schedule' | 'scorer' | 'users';
 
 interface TeamManagerDrawerProps {
   open: boolean;
   initialTab: ManagerTab;
   onClose: () => void;
   user: User | null;
+  appUser: AppUser | null;
+  appUsers: AppUser[];
   teams: Team[];
   live: LiveScore;
   players: Player[];
@@ -59,6 +63,8 @@ export function TeamManagerDrawer({
   initialTab,
   onClose,
   user,
+  appUser,
+  appUsers,
   teams,
   live,
   players,
@@ -68,6 +74,8 @@ export function TeamManagerDrawer({
   const [tab, setTab] = useState<ManagerTab>(initialTab);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [staffUsername, setStaffUsername] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
 
   // Team creation state
   const [newTeamName, setNewTeamName] = useState('');
@@ -134,19 +142,64 @@ export function TeamManagerDrawer({
 
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [open, onClose]);
-
-  if (!open) return null;
 
   const isAdmin =
     Boolean(user) &&
     user?.email === BOOTSTRAPPED_ADMIN_EMAIL &&
     user?.emailVerified === true;
+
+  const isActiveStaff = Boolean(user) && !isAdmin && Boolean(appUser?.active);
+  const canTeams = isAdmin || (isActiveStaff && Boolean(appUser?.canTeams));
+  const canRegister = isAdmin || (isActiveStaff && Boolean(appUser?.canRegister));
+  const canAuction = isAdmin || (isActiveStaff && Boolean(appUser?.canAuction));
+  const canSchedule = isAdmin || (isActiveStaff && Boolean(appUser?.canSchedule));
+  const canScorer = isAdmin || (isActiveStaff && Boolean(appUser?.canScorer));
+  const hasAnyStaffPerm = canTeams || canRegister || canAuction || canSchedule || canScorer;
+
+  const visibleTabs: Array<{ id: ManagerTab; label: string }> = isAdmin
+    ? [
+        { id: 'teams', label: 'Teams' },
+        { id: 'register', label: 'Register Player' },
+        { id: 'auction', label: 'Auction' },
+        { id: 'schedule', label: 'Schedule' },
+        { id: 'scorer', label: 'Live Scorer' },
+        { id: 'users', label: 'Users & Access' },
+      ]
+    : isActiveStaff && hasAnyStaffPerm
+      ? [
+          ...(canTeams ? [{ id: 'teams' as const, label: 'Teams' }] : []),
+          ...(canRegister ? [{ id: 'register' as const, label: 'Register Player' }] : []),
+          ...(canAuction ? [{ id: 'auction' as const, label: 'Auction' }] : []),
+          ...(canSchedule ? [{ id: 'schedule' as const, label: 'Schedule' }] : []),
+          ...(canScorer ? [{ id: 'scorer' as const, label: 'Live Scorer' }] : []),
+        ]
+      : [
+          { id: 'teams', label: 'Teams' },
+          { id: 'register', label: 'Register Player' },
+          { id: 'auction', label: 'Auction' },
+          { id: 'schedule', label: 'Schedule' },
+          { id: 'scorer', label: 'Live Scorer' },
+        ];
+
+  useEffect(() => {
+    if (!open || visibleTabs.length === 0) return;
+    if (!visibleTabs.some((t) => t.id === tab)) {
+      setTab(visibleTabs[0].id);
+    }
+  }, [open, tab, visibleTabs.map((t) => t.id).join(',')]);
+
+  if (!open) return null;
 
   const showNotice = (type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
@@ -159,7 +212,56 @@ export function TeamManagerDrawer({
       await signInWithPopup(auth, googleProvider);
       showNotice('ok', 'Signed in as league administrator.');
     } catch (err) {
-      showNotice('err', err instanceof Error ? err.message : 'Sign-in was canceled.');
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = window.location.hostname || 'this domain';
+        showNotice(
+          'err',
+          `Domain "${host}" is not authorized for sign-in yet. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains (project deductive-fire-ddrm3), then try again.`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        showNotice('err', 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        showNotice('err', 'Sign-in popup was closed before completing login.');
+      } else {
+        showNotice('err', err instanceof Error ? err.message : 'Sign-in was canceled.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStaffSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!staffUsername.trim() || !staffPassword) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const email = usernameToEmail(staffUsername);
+      await signInWithEmailAndPassword(auth, email, staffPassword);
+      setStaffPassword('');
+      showNotice('ok', `Signed in as ${staffUsername.trim().toLowerCase()}.`);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+      if (code === 'auth/operation-not-allowed') {
+        showNotice(
+          'err',
+          'Username/password sign-in is not enabled yet. Enable Email/Password in Firebase Console → Authentication → Sign-in method.'
+        );
+      } else if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/user-not-found' ||
+        code === 'auth/wrong-password'
+      ) {
+        showNotice('err', 'Invalid username or password.');
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = window.location.hostname || 'this domain';
+        showNotice('err', `Add "${host}" to Firebase Authorized domains to enable sign-in.`);
+      } else {
+        showNotice('err', err instanceof Error ? err.message : 'Login failed.');
+      }
     } finally {
       setBusy(false);
     }
@@ -195,7 +297,7 @@ export function TeamManagerDrawer({
 
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin || newTeamName.trim().length < 2) return;
+    if (!canTeams || newTeamName.trim().length < 2) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -243,7 +345,7 @@ export function TeamManagerDrawer({
 
   const handleRegisterPlayer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin || newPlayerName.trim().length < 2) return;
+    if (!canRegister || newPlayerName.trim().length < 2) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -297,7 +399,7 @@ export function TeamManagerDrawer({
 
   const handleSellPlayer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin) return;
+    if (!canAuction) return;
     const player = players.find((p) => p.id === auctionPlayerId);
     const team = teams.find((t) => t.id === auctionTeamId);
     if (!player || !team) {
@@ -321,7 +423,7 @@ export function TeamManagerDrawer({
   };
 
   const handleReleasePlayer = async (player: Player) => {
-    if (!isAdmin) return;
+    if (!canAuction) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -339,7 +441,7 @@ export function TeamManagerDrawer({
 
   const handleScheduleMatch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin) return;
+    if (!canSchedule) return;
     const teamA = teams.find((t) => t.id === teamAId);
     const teamB = teams.find((t) => t.id === teamBId);
     if (!teamA || !teamB) {
@@ -389,7 +491,7 @@ export function TeamManagerDrawer({
   };
 
   const applyBall = async (ball: '0' | '1' | '2' | '3' | '4' | '6' | 'W' | 'Wd' | 'Nb') => {
-    if (!isAdmin) return;
+    if (!canScorer) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -509,13 +611,13 @@ export function TeamManagerDrawer({
       aria-label="Manage League"
     >
       <div
-        className="w-full max-w-2xl bg-white h-full overflow-y-auto border-l border-[#DCE3DE] flex flex-col"
+        className="w-full max-w-2xl bg-white h-dvh overflow-hidden border-l border-[#DCE3DE] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-5 border-b border-[#DCE3DE] flex items-center justify-between gap-4 sticky top-0 bg-white z-10">
+        <div className="px-6 py-4 border-b border-[#DCE3DE] flex items-center justify-between gap-4 bg-white z-10 shrink-0">
           <div>
             <h2 className="font-display text-2xl font-bold tracking-tight text-[#141E1A]">
-              Manage League & Auction
+              Manage League &amp; Auction
             </h2>
             <p className="text-xs text-[#4B5B54]">
               {isLiveSynced
@@ -534,13 +636,22 @@ export function TeamManagerDrawer({
         </div>
 
         {/* Auth & Reset bar */}
-        <div className="px-6 py-4 bg-[#F6F8F6] border-b border-[#DCE3DE] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-6 py-4 bg-[#F6F8F6] border-b border-[#DCE3DE] shrink-0">
           {user ? (
-            <>
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs">
-                <p className="font-medium text-[#141E1A]">{user.displayName || user.email}</p>
+                <p className="font-medium text-[#141E1A]">
+                  {appUser?.displayName || user.displayName || user.email}
+                  {appUser?.username ? (
+                    <span className="ml-1.5 font-mono text-[#4B5B54]">@{appUser.username}</span>
+                  ) : null}
+                </p>
                 <p className="text-[#4B5B54]">
-                  {isAdmin ? 'Authorized league admin' : 'Signed in (read-only)'}
+                  {isAdmin
+                    ? 'Authorized league admin (Google)'
+                    : isActiveStaff && hasAnyStaffPerm
+                      ? 'Staff member — menu access granted'
+                      : 'Signed in (no edit menus assigned yet)'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -552,7 +663,7 @@ export function TeamManagerDrawer({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
                   >
                     <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                    Clear Dummy & Keep 4 Teams
+                    Clear Dummy &amp; Keep 4 Teams
                   </button>
                 )}
                 <button
@@ -565,36 +676,61 @@ export function TeamManagerDrawer({
                   Sign Out
                 </button>
               </div>
-            </>
+            </div>
           ) : (
-            <>
-              <p className="text-xs text-[#4B5B54] max-w-sm">
-                Sign in with the admin Google account to register players, manage team points, map auction sales, and schedule matches.
-              </p>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleSignIn}
-                className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-[#4B5B54]">
+                  <strong className="text-[#141E1A]">Admin:</strong> sign in with Google account
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleSignIn}
+                  className="px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  Admin Google Sign-In
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleStaffSignIn}
+                className="pt-3 border-t border-[#DCE3DE] grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center"
               >
-                Sign in with Google
-              </button>
-            </>
+                <input
+                  required
+                  disabled={busy}
+                  autoComplete="username"
+                  value={staffUsername}
+                  onChange={(e) => setStaffUsername(e.target.value)}
+                  placeholder="Staff username"
+                  className="px-3 py-2 text-xs font-mono bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                />
+                <input
+                  required
+                  disabled={busy}
+                  type="password"
+                  autoComplete="current-password"
+                  value={staffPassword}
+                  onChange={(e) => setStaffPassword(e.target.value)}
+                  placeholder="Password"
+                  className="px-3 py-2 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-4 py-2 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  Staff Login
+                </button>
+              </form>
+            </div>
           )}
         </div>
 
         {/* Navigation tabs */}
-        <div className="px-6 pt-3 border-b border-[#DCE3DE] flex items-center gap-1 overflow-x-auto">
-          {(
-            [
-              { id: 'teams', label: 'Teams' },
-              { id: 'register', label: 'Register Player' },
-              { id: 'auction', label: 'Auction' },
-              { id: 'schedule', label: 'Schedule' },
-              { id: 'scorer', label: 'Live Scorer' },
-              { id: 'deploy', label: 'GitHub Pages' },
-            ] as const
-          ).map((item) => (
+        <div className="px-6 pt-2 border-b border-[#DCE3DE] flex items-center gap-1 overflow-x-auto overflow-y-hidden shrink-0">
+          {visibleTabs.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -612,7 +748,7 @@ export function TeamManagerDrawer({
 
         {feedback && (
           <div
-            className={`mx-6 mt-4 px-3.5 py-2.5 text-xs rounded-md border ${
+            className={`mx-6 mt-3 px-3.5 py-2.5 text-xs rounded-md border shrink-0 ${
               feedback.type === 'ok'
                 ? 'bg-[#EEF6F2] border-[#BDD8C9] text-[#124E36]'
                 : 'bg-[#FDF2F2] border-[#EFC6C6] text-[#9E2A2B]'
@@ -622,7 +758,7 @@ export function TeamManagerDrawer({
           </div>
         )}
 
-        <div className="p-6 flex-1 space-y-6">
+        <div className="p-6 pb-12 flex-1 min-h-0 overflow-y-auto scroll-pane space-y-6">
           {/* 1. TEAMS */}
           {tab === 'teams' && (
             <div className="space-y-6">
@@ -633,14 +769,14 @@ export function TeamManagerDrawer({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <input
                     required
-                    disabled={!isAdmin}
+                    disabled={!canTeams}
                     value={newTeamName}
                     onChange={(e) => setNewTeamName(e.target.value)}
                     placeholder="Team name (e.g. Challengers11)"
                     className="sm:col-span-2 px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
                   />
                   <input
-                    disabled={!isAdmin}
+                    disabled={!canTeams}
                     value={newTeamCode}
                     onChange={(e) => setNewTeamCode(e.target.value)}
                     placeholder="Code (CH11)"
@@ -650,7 +786,7 @@ export function TeamManagerDrawer({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
-                    disabled={!isAdmin}
+                    disabled={!canTeams}
                     value={newTeamOwner}
                     onChange={(e) => setNewTeamOwner(e.target.value)}
                     placeholder="Owner / Captain name"
@@ -660,7 +796,7 @@ export function TeamManagerDrawer({
                     type="number"
                     min={0}
                     required
-                    disabled={!isAdmin}
+                    disabled={!canTeams}
                     value={newTeamPoints}
                     onChange={(e) => setNewTeamPoints(e.target.value)}
                     placeholder="Starting points (e.g. 10000)"
@@ -669,7 +805,7 @@ export function TeamManagerDrawer({
                 </div>
                 <button
                   type="submit"
-                  disabled={!isAdmin || busy}
+                  disabled={!canTeams || busy}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-40 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -688,7 +824,7 @@ export function TeamManagerDrawer({
                         Credit: {t.remainingPoints.toLocaleString()} / {t.totalPoints.toLocaleString()} pts · {t.playersCount} players
                       </p>
                     </div>
-                    {isAdmin && isLiveSynced && (
+                    {canTeams && isLiveSynced && (
                       <button
                         type="button"
                         disabled={busy}
@@ -745,14 +881,14 @@ export function TeamManagerDrawer({
                       <input
                         type="file"
                         accept="image/*"
-                        disabled={!isAdmin || busy}
+                        disabled={!canRegister || busy}
                         onChange={handlePhotoUpload}
                         className="hidden"
                       />
                     </label>
                     <input
                       type="url"
-                      disabled={!isAdmin}
+                      disabled={!canRegister}
                       value={newPlayerPhoto.startsWith('data:') ? '' : newPlayerPhoto}
                       onChange={(e) => setNewPlayerPhoto(e.target.value)}
                       placeholder="Or paste HTTPS image URL"
@@ -764,7 +900,7 @@ export function TeamManagerDrawer({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <input
                     required
-                    disabled={!isAdmin}
+                    disabled={!canRegister}
                     value={newPlayerName}
                     onChange={(e) => setNewPlayerName(e.target.value)}
                     placeholder="Player full name"
@@ -774,7 +910,7 @@ export function TeamManagerDrawer({
                     type="number"
                     min={0}
                     max={99}
-                    disabled={!isAdmin}
+                    disabled={!canRegister}
                     value={newPlayerNum}
                     onChange={(e) => setNewPlayerNum(e.target.value)}
                     placeholder="Jersey #"
@@ -784,7 +920,7 @@ export function TeamManagerDrawer({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <select
-                    disabled={!isAdmin}
+                    disabled={!canRegister}
                     value={newPlayerRole}
                     onChange={(e) => setNewPlayerRole(e.target.value as PlayerRole)}
                     className="px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
@@ -798,7 +934,7 @@ export function TeamManagerDrawer({
                     type="number"
                     min={0}
                     required
-                    disabled={!isAdmin}
+                    disabled={!canRegister}
                     value={newPlayerBasePts}
                     onChange={(e) => setNewPlayerBasePts(e.target.value)}
                     placeholder="Base auction points"
@@ -808,14 +944,14 @@ export function TeamManagerDrawer({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
-                    disabled={!isAdmin}
+                    disabled={!canRegister}
                     value={newPlayerBatStyle}
                     onChange={(e) => setNewPlayerBatStyle(e.target.value)}
                     placeholder="Batting style"
                     className="px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
                   />
                   <input
-                    disabled={!isAdmin}
+                    disabled={!canRegister}
                     value={newPlayerBowlStyle}
                     onChange={(e) => setNewPlayerBowlStyle(e.target.value)}
                     placeholder="Bowling style (Overarm / Underarm)"
@@ -825,7 +961,7 @@ export function TeamManagerDrawer({
 
                 <textarea
                   rows={2}
-                  disabled={!isAdmin}
+                  disabled={!canRegister}
                   value={newPlayerBio}
                   onChange={(e) => setNewPlayerBio(e.target.value)}
                   placeholder="Short note (optional)"
@@ -834,7 +970,7 @@ export function TeamManagerDrawer({
 
                 <button
                   type="submit"
-                  disabled={!isAdmin || busy}
+                  disabled={!canRegister || busy}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-40 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -870,7 +1006,7 @@ export function TeamManagerDrawer({
                           </p>
                         </div>
                       </div>
-                      {isAdmin && (
+                      {canRegister && (
                         <button
                           type="button"
                           disabled={busy}
@@ -912,7 +1048,7 @@ export function TeamManagerDrawer({
                 <label className="block text-xs text-[#4B5B54] space-y-1">
                   <span>Registered Player</span>
                   <select
-                    disabled={!isAdmin}
+                    disabled={!canAuction}
                     value={auctionPlayerId}
                     onChange={(e) => {
                       const nextId = e.target.value;
@@ -939,7 +1075,7 @@ export function TeamManagerDrawer({
                   <label className="block text-xs text-[#4B5B54] space-y-1">
                     <span>Winning Team</span>
                     <select
-                      disabled={!isAdmin}
+                      disabled={!canAuction}
                       value={auctionTeamId}
                       onChange={(e) => setAuctionTeamId(e.target.value)}
                       className="w-full px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
@@ -959,7 +1095,7 @@ export function TeamManagerDrawer({
                       type="number"
                       min={0}
                       required
-                      disabled={!isAdmin}
+                      disabled={!canAuction}
                       value={auctionBuyPoints}
                       onChange={(e) => setAuctionBuyPoints(e.target.value)}
                       className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#DCE3DE] rounded-md text-[#141E1A]"
@@ -985,7 +1121,7 @@ export function TeamManagerDrawer({
 
                 <button
                   type="submit"
-                  disabled={!isAdmin || busy || !auctionPlayerId || !auctionTeamId}
+                  disabled={!canAuction || busy || !auctionPlayerId || !auctionTeamId}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-40 cursor-pointer"
                 >
                   <Gavel className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1012,7 +1148,7 @@ export function TeamManagerDrawer({
                               {p.teamName} · {p.soldPoints.toLocaleString()} pts
                             </p>
                           </div>
-                          {isAdmin && (
+                          {canAuction && (
                             <button
                               type="button"
                               disabled={busy}
@@ -1044,7 +1180,7 @@ export function TeamManagerDrawer({
                   <label className="text-xs text-[#4B5B54] space-y-1">
                     <span>Team A</span>
                     <select
-                      disabled={!isAdmin}
+                      disabled={!canSchedule}
                       value={teamAId}
                       onChange={(e) => setTeamAId(e.target.value)}
                       className="w-full px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
@@ -1059,7 +1195,7 @@ export function TeamManagerDrawer({
                   <label className="text-xs text-[#4B5B54] space-y-1">
                     <span>Team B</span>
                     <select
-                      disabled={!isAdmin}
+                      disabled={!canSchedule}
                       value={teamBId}
                       onChange={(e) => setTeamBId(e.target.value)}
                       className="w-full px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
@@ -1077,7 +1213,7 @@ export function TeamManagerDrawer({
                   <label className="text-xs text-[#4B5B54] space-y-1">
                     <span>Format</span>
                     <select
-                      disabled={!isAdmin}
+                      disabled={!canSchedule}
                       value={newFormat}
                       onChange={(e) => setNewFormat(e.target.value as MatchFormat)}
                       className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
@@ -1092,7 +1228,7 @@ export function TeamManagerDrawer({
                       type="number"
                       min={1}
                       max={90}
-                      disabled={!isAdmin}
+                      disabled={!canSchedule}
                       value={newOvers}
                       onChange={(e) => setNewOvers(e.target.value)}
                       className="w-full px-2.5 py-2 text-sm font-mono border border-[#DCE3DE] rounded-md text-[#141E1A]"
@@ -1101,7 +1237,7 @@ export function TeamManagerDrawer({
                   <label className="text-xs text-[#4B5B54] space-y-1">
                     <span>Status</span>
                     <select
-                      disabled={!isAdmin}
+                      disabled={!canSchedule}
                       value={newStatus}
                       onChange={(e) => setNewStatus(e.target.value as MatchStatus)}
                       className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
@@ -1115,21 +1251,21 @@ export function TeamManagerDrawer({
 
                 <div className="grid grid-cols-3 gap-2.5">
                   <input
-                    disabled={!isAdmin}
+                    disabled={!canSchedule}
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
                     placeholder="Date"
                     className="px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
                   />
                   <input
-                    disabled={!isAdmin}
+                    disabled={!canSchedule}
                     value={newTime}
                     onChange={(e) => setNewTime(e.target.value)}
                     placeholder="Time"
                     className="px-3 py-2 text-sm font-mono border border-[#DCE3DE] rounded-md text-[#141E1A]"
                   />
                   <input
-                    disabled={!isAdmin}
+                    disabled={!canSchedule}
                     value={newVenue}
                     onChange={(e) => setNewVenue(e.target.value)}
                     placeholder="Ground"
@@ -1139,7 +1275,7 @@ export function TeamManagerDrawer({
 
                 <button
                   type="submit"
-                  disabled={!isAdmin || busy || teams.length < 2}
+                  disabled={!canSchedule || busy || teams.length < 2}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-40 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1164,7 +1300,7 @@ export function TeamManagerDrawer({
                           {m.format} · {m.overs} ov · {m.date} · {m.status}
                         </p>
                       </div>
-                      {isAdmin && (
+                      {canSchedule && (
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
@@ -1240,7 +1376,7 @@ export function TeamManagerDrawer({
                 </div>
                 <button
                   type="button"
-                  disabled={!isAdmin || busy}
+                  disabled={!canScorer || busy}
                   onClick={async () => {
                     const swapped: LiveScore = {
                       ...draftLive,
@@ -1256,7 +1392,7 @@ export function TeamManagerDrawer({
                       nonStrikerSixes: draftLive.strikerSixes,
                     };
                     setDraftLive(swapped);
-                    if (isAdmin) {
+                    if (canScorer) {
                       setBusy(true);
                       try {
                         await saveLiveScore(swapped);
@@ -1277,7 +1413,7 @@ export function TeamManagerDrawer({
                 type="text"
                 value={commentaryInput}
                 onChange={(e) => setCommentaryInput(e.target.value)}
-                disabled={!isAdmin}
+                disabled={!canScorer}
                 placeholder="Optional ball commentary note"
                 className="w-full px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
               />
@@ -1287,7 +1423,7 @@ export function TeamManagerDrawer({
                   <button
                     key={ball}
                     type="button"
-                    disabled={!isAdmin || busy}
+                    disabled={!canScorer || busy}
                     onClick={() => applyBall(ball)}
                     className={`py-2.5 text-sm font-mono font-semibold rounded-md border cursor-pointer disabled:opacity-40 ${
                       ball === 'W'
@@ -1307,7 +1443,7 @@ export function TeamManagerDrawer({
                   <span>Match Status</span>
                   <select
                     value={draftLive.status}
-                    disabled={!isAdmin}
+                    disabled={!canScorer}
                     onChange={(e) =>
                       setDraftLive({ ...draftLive, status: e.target.value as LiveMatchStatus })
                     }
@@ -1323,7 +1459,7 @@ export function TeamManagerDrawer({
                   <span>Format</span>
                   <select
                     value={draftLive.format}
-                    disabled={!isAdmin}
+                    disabled={!canScorer}
                     onChange={(e) =>
                       setDraftLive({ ...draftLive, format: e.target.value as MatchFormat })
                     }
@@ -1336,7 +1472,7 @@ export function TeamManagerDrawer({
                 <label className="text-xs text-[#4B5B54] space-y-1">
                   <span>Striker</span>
                   <input
-                    disabled={!isAdmin}
+                    disabled={!canScorer}
                     value={draftLive.strikerName}
                     onChange={(e) =>
                       setDraftLive({ ...draftLive, strikerName: e.target.value })
@@ -1347,7 +1483,7 @@ export function TeamManagerDrawer({
                 <label className="text-xs text-[#4B5B54] space-y-1">
                   <span>Bowler</span>
                   <input
-                    disabled={!isAdmin}
+                    disabled={!canScorer}
                     value={draftLive.bowlerName}
                     onChange={(e) =>
                       setDraftLive({ ...draftLive, bowlerName: e.target.value })
@@ -1358,7 +1494,7 @@ export function TeamManagerDrawer({
               </div>
               <button
                 type="button"
-                disabled={!isAdmin || busy}
+                disabled={!canScorer || busy}
                 onClick={async () => {
                   setBusy(true);
                   try {
@@ -1377,18 +1513,14 @@ export function TeamManagerDrawer({
             </div>
           )}
 
-          {/* 6. GITHUB PAGES */}
-          {tab === 'deploy' && (
-            <div className="space-y-4 text-sm text-[#4B5B54] leading-relaxed">
-              <h3 className="font-display text-xl font-bold text-[#141E1A]">
-                Deploy to GitHub Pages
-              </h3>
-              <ol className="space-y-2.5 list-decimal list-inside text-[#141E1A]">
-                <li>Push updates to the <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">main</code> branch.</li>
-                <li>Ensure <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">.github/workflows/deploy.yml</code> runs <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">bun run build</code> and uploads <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">./dist</code>.</li>
-                <li>In Firebase Console → Authentication → Settings → Authorized domains, add <code className="font-mono text-xs bg-[#F1F4F2] px-1.5 py-0.5 rounded">dpxtd-ai.github.io</code> so admin Google Sign-In works directly from the deployed site.</li>
-              </ol>
-            </div>
+          {/* 6. USERS & ACCESS (Admin only) */}
+          {tab === 'users' && isAdmin && (
+            <UsersAccessTab
+              users={appUsers}
+              busy={busy}
+              setBusy={setBusy}
+              showNotice={showNotice}
+            />
           )}
         </div>
       </div>

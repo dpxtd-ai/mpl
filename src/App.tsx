@@ -6,6 +6,7 @@ import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { LiveMatchCenter } from './components/LiveMatchCenter';
 import { LiveTicker } from './components/LiveTicker';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlayerDrawer } from './components/PlayerDrawer';
 import { ScheduleSection } from './components/ScheduleSection';
 import { SquadSection } from './components/SquadSection';
@@ -26,11 +27,14 @@ import {
   subscribeTeamProfile,
   subscribeTeams,
 } from './lib/cricketService';
-import { auth, testConnection } from './lib/firebase';
-import type { LiveScore, MatchFixture, Player, Team, TeamProfile } from './types/cricket';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, testConnection } from './lib/firebase';
+import { subscribeAllAppUsers, subscribeOwnAppUser } from './lib/userAccessService';
+import type { AppUser, LiveScore, MatchFixture, Player, Team, TeamProfile } from './types/cricket';
 
 function CricketApp() {
   const [user, setUser] = useState<User | null>(null);
+  const [appUser, setAppUser] = useState<AppUser | null>(null);
+  const [appUsers, setAppUsers] = useState<AppUser[]>([]);
   const [profile, setProfile] = useState<TeamProfile>(DEFAULT_TEAM_PROFILE);
   const [teams, setTeams] = useState<Team[]>(DEFAULT_TEAMS);
   const [players, setPlayers] = useState<Player[]>(DEFAULT_PLAYERS);
@@ -88,6 +92,27 @@ function CricketApp() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!user) {
+      setAppUser(null);
+      setAppUsers([]);
+      return;
+    }
+
+    const isAdmin =
+      user.email === BOOTSTRAPPED_ADMIN_EMAIL && user.emailVerified === true;
+
+    if (isAdmin) {
+      setAppUser(null);
+      const unsubAll = subscribeAllAppUsers(setAppUsers);
+      return () => unsubAll();
+    }
+
+    setAppUsers([]);
+    const unsubOwn = subscribeOwnAppUser(user.uid, setAppUser);
+    return () => unsubOwn();
+  }, [user]);
+
   const openManager = (tab: ManagerTab = 'teams') => {
     setManagerTab(tab);
     setManagerOpen(true);
@@ -135,7 +160,6 @@ function CricketApp() {
         clubName={profile.name}
         homeGround={profile.homeGround}
         city={profile.city}
-        onOpenDeployGuide={() => openManager('deploy')}
       />
 
       <PlayerDrawer player={selectedPlayer} onClose={() => setSelectedPlayer(null)} />
@@ -145,12 +169,16 @@ function CricketApp() {
         initialTab={managerTab}
         onClose={() => setManagerOpen(false)}
         user={user}
+        appUser={appUser}
+        appUsers={appUsers}
         teams={teams}
         live={liveScore}
         players={players}
         matches={matches}
         isLiveSynced={isLiveSynced}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

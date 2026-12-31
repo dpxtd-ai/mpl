@@ -9,6 +9,18 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'ygyan0804@gmail.com';
+export const STAFF_EMAIL_DOMAIN = 'mpl.local';
+
+export function usernameToEmail(username: string): string {
+  const clean = username.trim().toLowerCase();
+  if (clean.includes('@')) return clean;
+  return `${clean}@${STAFF_EMAIL_DOMAIN}`;
+}
+
+export function getStaffCreatorAuth() {
+  const secondaryApp = initializeApp(firebaseConfig, `staff-creator-${Date.now()}`);
+  return { secondaryApp, secondaryAuth: getAuth(secondaryApp) };
+}
 
 export enum OperationType {
   CREATE = 'create',

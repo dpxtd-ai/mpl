@@ -17,11 +17,16 @@ const ROLE_LABELS: Record<Player['role'], string> = {
 export function PlayerDrawer({ player, onClose }: PlayerDrawerProps) {
   useEffect(() => {
     if (!player) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [player, onClose]);
 
   if (!player) return null;
@@ -38,7 +43,7 @@ export function PlayerDrawer({ player, onClose }: PlayerDrawerProps) {
       aria-label={`${player.name} profile`}
     >
       <div
-        className="w-full max-w-lg bg-white h-full overflow-y-auto border-l border-[#DCE3DE] p-6 sm:p-8 flex flex-col gap-7"
+        className="w-full max-w-lg bg-white h-dvh overflow-y-auto scroll-pane border-l border-[#DCE3DE] p-6 sm:p-8 pb-12 flex flex-col gap-7"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 pb-5 border-b border-[#DCE3DE]">

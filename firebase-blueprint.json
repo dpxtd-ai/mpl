@@ -303,6 +303,41 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["role", "displayName", "createdAt"]
+    },
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Staff user account with admin-assigned menu permissions for username/password login.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_.-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["staff"] },
+        "canTeams": { "type": "boolean" },
+        "canRegister": { "type": "boolean" },
+        "canAuction": { "type": "boolean" },
+        "canSchedule": { "type": "boolean" },
+        "canScorer": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "username",
+        "displayName",
+        "email",
+        "role",
+        "canTeams",
+        "canRegister",
+        "canAuction",
+        "canSchedule",
+        "canScorer",
+        "active",
+        "createdBy",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -329,6 +364,10 @@
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminMember" },
       "description": "Restricted RBAC roster for authorized scorers and admins."
+    },
+    "/appUsers/{userId}": {
+      "schema": { "$ref": "#/entities/AppUser" },
+      "description": "Restricted staff user accounts and per-menu access permissions."
     }
   }
 }
