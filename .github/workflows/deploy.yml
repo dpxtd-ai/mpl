@@ -9,6 +9,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  deployments: read
 
 concurrency:
   group: 'pages'
@@ -49,6 +50,50 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      - name: Wait for legacy branch deployer (if enabled)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          PAGES_INFO=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/pages" || echo "{}")
+          BUILD_TYPE=$(echo "$PAGES_INFO" | jq -r '.build_type // "unknown"')
+          echo "Detected GitHub Pages build_type: $BUILD_TYPE"
+          if [ "$BUILD_TYPE" = "workflow" ]; then
+            echo "GitHub Actions is already the Pages source; deploying immediately."
+            exit 0
+          fi
+          if [ "$BUILD_TYPE" != "legacy" ]; then
+            echo "Pages build_type is '$BUILD_TYPE'; checking once for legacy branch deployment."
+            DEPS=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/deployments?sha=$SHA&per_page=10" || echo "[]")
+            DEP_ID=$(echo "$DEPS" | jq -r '[.[] | select(.performed_via_github_app.slug == "github-pages")][0].id // empty')
+            if [ -z "$DEP_ID" ]; then
+              echo "No legacy branch deployment detected; deploying immediately."
+              exit 0
+            fi
+          fi
+
+          echo "Legacy branch deployer is active; waiting for it to finish so ./dist deploys last..."
+          for i in $(seq 1 24); do
+            DEPS=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/deployments?sha=$SHA&per_page=10" || echo "[]")
+            DEP_ID=$(echo "$DEPS" | jq -r '[.[] | select(.performed_via_github_app.slug == "github-pages")][0].id // empty')
+            if [ -n "$DEP_ID" ]; then
+              STATUSES=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/deployments/$DEP_ID/statuses?per_page=1" || echo "[]")
+              STATUS=$(echo "$STATUSES" | jq -r '.[0].state // "pending"')
+              echo "Poll $i: github-pages deployment $DEP_ID state=$STATUS"
+              if [ "$STATUS" = "success" ] || [ "$STATUS" = "failure" ] || [ "$STATUS" = "error" ] || [ "$STATUS" = "inactive" ]; then
+                echo "Legacy branch deployment finished ($STATUS). Waiting 10s before publishing built site..."
+                sleep 10
+                exit 0
+              fi
+            else
+              echo "Poll $i: waiting for github-pages deployment for $SHA to appear..."
+            fi
+            sleep 5
+          done
+          echo "Timed out waiting for legacy branch deployer; proceeding to deploy built site."
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
