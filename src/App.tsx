@@ -137,7 +137,8 @@ function CricketApp() {
     }
 
     const isAdmin =
-      user.email === BOOTSTRAPPED_ADMIN_EMAIL && user.emailVerified === true;
+      user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
+      user.emailVerified === true;
 
     if (isAdmin) {
       setAppUser(null);
@@ -192,7 +193,7 @@ function CricketApp() {
 
   const isAdmin =
     Boolean(user) &&
-    user?.email === BOOTSTRAPPED_ADMIN_EMAIL &&
+    user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
     user?.emailVerified === true;
   const isActiveStaff = Boolean(user) && !isAdmin && Boolean(appUser?.active);
   const canTeams = isAdmin || (isActiveStaff && Boolean(appUser?.canTeams));

@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -1147,8 +1148,14 @@ export async function saveLiveScore(live: LiveScore): Promise<void> {
 export async function updateLiveScoreScoring(live: LiveScore): Promise<void> {
   const uid = requireUid();
   const docId = sanitizeId(live.id || 'current');
+  const liveRef = doc(db, 'liveScore', docId);
   try {
-    await updateDoc(doc(db, 'liveScore', docId), {
+    const snap = await getDoc(liveRef);
+    if (!snap.exists()) {
+      await setDoc(liveRef, buildLiveScorePayload(live, uid));
+      return;
+    }
+    await updateDoc(liveRef, {
       status: live.status,
       statusNote: clip(live.statusNote, 180),
       runs: clamp(Math.round(live.runs), 0, 1000),
@@ -1201,10 +1208,12 @@ export async function recordDeliveryAndScore(
 ): Promise<void> {
   const uid = requireUid();
   const docId = sanitizeId(live.id || 'current');
+  const liveRef = doc(db, 'liveScore', docId);
   const deliveryId = sanitizeId(
     `dl-${delivery.matchId || 'live'}-${delivery.seq}-${Date.now().toString().slice(-4)}`
   );
   try {
+    const liveExists = isAdminMode ? true : (await getDoc(liveRef)).exists();
     const batch = writeBatch(db);
     if (delivery.matchId) {
       batch.set(doc(db, 'matchDeliveries', deliveryId), {
@@ -1231,10 +1240,10 @@ export async function recordDeliveryAndScore(
       });
     }
 
-    if (isAdminMode) {
-      batch.set(doc(db, 'liveScore', docId), buildLiveScorePayload(live, uid));
+    if (isAdminMode || !liveExists) {
+      batch.set(liveRef, buildLiveScorePayload(live, uid));
     } else {
-      batch.update(doc(db, 'liveScore', docId), {
+      batch.update(liveRef, {
         status: live.status,
         statusNote: clip(live.statusNote, 180),
         runs: clamp(Math.round(live.runs), 0, 1000),
@@ -1269,7 +1278,11 @@ export async function recordDeliveryAndScore(
 
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `live-ball/${deliveryId}`);
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      delivery.matchId ? `matchDeliveries/${deliveryId}|liveScore/${docId}` : `liveScore/${docId}`
+    );
   }
 }
 

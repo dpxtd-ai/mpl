@@ -26,7 +26,8 @@ service cloud.firestore {
 
     function isBootstrappedAdmin() {
       return isSignedIn()
-        && request.auth.token.email == 'ygyan0804@gmail.com'
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'ygyan0804@gmail.com'
         && request.auth.token.email_verified == true;
     }
 
@@ -443,15 +444,7 @@ service cloud.firestore {
       allow get: if isValidId(profileId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
       allow create: if isValidId(profileId) && isAdmin() && isValidTeamProfile(incoming());
-      allow update: if isValidId(profileId)
-        && isAdmin()
-        && isValidTeamProfile(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'tagline', 'founded', 'division', 'homeGround', 'city',
-          'captain', 'headCoach', 'capacity', 'pitchType', 'seasonYear',
-          'wins', 'losses', 'draws', 'netRunRate', 'totalRuns', 'totalWickets',
-          'quote', 'quoteAuthor', 'isPublic', 'updatedBy', 'updatedAt'
-        ]);
+      allow update: if isValidId(profileId) && isAdmin() && isValidTeamProfile(incoming());
       allow delete: if isValidId(profileId) && isAdmin();
     }
 
@@ -462,10 +455,7 @@ service cloud.firestore {
       allow update: if isValidId(teamId)
         && isValidTeam(incoming())
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'shortCode', 'ownerName', 'totalPoints', 'remainingPoints',
-            'playersCount', 'isPublic', 'updatedBy', 'updatedAt'
-          ])) ||
+          isAdmin() ||
           (canManageAuction()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'remainingPoints', 'playersCount', 'updatedBy', 'updatedAt'
@@ -483,15 +473,7 @@ service cloud.firestore {
       allow update: if isValidId(playerId)
         && isValidPlayer(incoming())
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'jerseyNumber', 'role', 'battingStyle', 'bowlingStyle',
-            'photoUrl', 'basePoints', 'soldPoints', 'auctionStatus', 'teamId', 'teamName',
-            'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
-            'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
-            'catches', 'isCaptain', 'recentScores', 'bio',
-            'inCurrentAuction', 'rank', 'leagueStats',
-            'isPublic', 'updatedBy', 'updatedAt'
-          ])) ||
+          isAdmin() ||
           (canManageAuction()
             && existing().auctionStatus == 'unsold'
             && incoming().auctionStatus == 'sold'
@@ -506,15 +488,7 @@ service cloud.firestore {
       allow get: if isValidId(matchId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
       allow create: if isValidId(matchId) && isValidMatchFixture(incoming()) && canManageSchedule();
-      allow update: if isValidId(matchId)
-        && isValidMatchFixture(incoming())
-        && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'teamAId', 'teamAName', 'teamAShort', 'teamBId', 'teamBName', 'teamBShort',
-          'format', 'overs', 'date', 'time', 'venue', 'status', 'series',
-          'teamAScore', 'teamBScore', 'resultSummary', 'tossSummary',
-          'playerOfMatch', 'sortOrder', 'isPublic', 'updatedBy', 'updatedAt'
-        ]);
+      allow update: if isValidId(matchId) && isAdmin() && isValidMatchFixture(incoming());
       allow delete: if isValidId(matchId) && isAdmin();
     }
 
@@ -525,17 +499,7 @@ service cloud.firestore {
       allow update: if isValidId(matchId)
         && isValidLiveScore(incoming())
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'activeMatchId', 'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote', 'tossSummary',
-            'battingTeam', 'battingShort', 'bowlingTeam', 'bowlingShort',
-            'runs', 'wickets', 'legalBalls', 'oversLimit', 'target', 'inningsNumber',
-            'firstInningsSummary',
-            'strikerName', 'strikerRuns', 'strikerBalls', 'strikerFours', 'strikerSixes',
-            'nonStrikerName', 'nonStrikerRuns', 'nonStrikerBalls', 'nonStrikerFours', 'nonStrikerSixes',
-            'bowlerName', 'bowlerLegalBalls', 'bowlerMaidens', 'bowlerRuns', 'bowlerWickets',
-            'recentBalls', 'lastCommentary', 'commentaryLog',
-            'isPublic', 'updatedBy', 'updatedAt'
-          ])) ||
+          isAdmin() ||
           (canManageScorer()
             && incoming().runs >= existing().runs
             && incoming().wickets >= existing().wickets
@@ -596,13 +560,7 @@ service cloud.firestore {
       allow get: if isValidId(slideId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
       allow create: if isValidId(slideId) && isAdmin() && isValidHomeSlide(incoming());
-      allow update: if isValidId(slideId)
-        && isAdmin()
-        && isValidHomeSlide(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'subtitle', 'imageUrl', 'sortOrder',
-          'isPublic', 'updatedBy', 'updatedAt'
-        ]);
+      allow update: if isValidId(slideId) && isAdmin() && isValidHomeSlide(incoming());
       allow delete: if isValidId(slideId) && isAdmin();
     }
 

@@ -83,6 +83,76 @@ interface TeamManagerDrawerProps {
   isLiveSynced: boolean;
 }
 
+const CUSTOM_PLAYER_OPTION = '__custom__';
+
+function PlayerSelectOrInput({
+  value,
+  onChange,
+  options,
+  placeholder,
+  disabled,
+  className,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  options: Player[];
+  placeholder: string;
+  disabled?: boolean;
+  className: string;
+}) {
+  const [customMode, setCustomMode] = useState(false);
+  const valueMatchesOption =
+    !value || options.some((p) => p.name.trim().toLowerCase() === value.trim().toLowerCase());
+
+  if (customMode) {
+    return (
+      <div className="flex items-center gap-1">
+        <input
+          type="text"
+          disabled={disabled}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          className={className}
+        />
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setCustomMode(false)}
+          className="px-2 py-1.5 text-[10px] font-medium border border-[#DCE3DE] rounded-md bg-white text-[#4B5B54] hover:text-[#141E1A] cursor-pointer shrink-0"
+        >
+          List
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <select
+      disabled={disabled}
+      value={value}
+      onChange={(e) => {
+        if (e.target.value === CUSTOM_PLAYER_OPTION) {
+          setCustomMode(true);
+          return;
+        }
+        onChange(e.target.value);
+      }}
+      className={className}
+    >
+      <option value="">{placeholder}</option>
+      {!valueMatchesOption && <option value={value}>{value}</option>}
+      {options.map((p) => (
+        <option key={p.id} value={p.name}>
+          {p.name}
+          {p.jerseyNumber > 0 ? ` (#${p.jerseyNumber})` : ''}
+        </option>
+      ))}
+      <option value={CUSTOM_PLAYER_OPTION}>+ Type custom name...</option>
+    </select>
+  );
+}
+
 export function TeamManagerDrawer({
   open,
   initialTab,
@@ -216,7 +286,7 @@ export function TeamManagerDrawer({
 
   const isAdmin =
     Boolean(user) &&
-    user?.email === BOOTSTRAPPED_ADMIN_EMAIL &&
+    user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
     user?.emailVerified === true;
 
   const isActiveStaff = Boolean(user) && !isAdmin && Boolean(appUser?.active);
@@ -703,19 +773,55 @@ export function TeamManagerDrawer({
     }
   };
 
+  const getTeamSoldRoster = (teamId: string, teamName: string, teamShort?: string): Player[] => {
+    const cleanId = teamId.trim().toLowerCase();
+    const cleanName = teamName.trim().toLowerCase();
+    const cleanShort = (teamShort ?? '').trim().toLowerCase();
+    const matchedTeam = teams.find(
+      (t) =>
+        (cleanId && t.id.trim().toLowerCase() === cleanId) ||
+        (cleanName && t.name.trim().toLowerCase() === cleanName) ||
+        (cleanShort && t.shortCode.trim().toLowerCase() === cleanShort)
+    );
+    const resolvedId = matchedTeam?.id.trim().toLowerCase() ?? cleanId;
+    const resolvedName = matchedTeam?.name.trim().toLowerCase() ?? cleanName;
+
+    return players.filter((p) => {
+      if (p.auctionStatus !== 'sold') return false;
+      const pTeamId = (p.teamId ?? '').trim().toLowerCase();
+      const pTeamName = (p.teamName ?? '').trim().toLowerCase();
+      return (
+        (resolvedId && pTeamId === resolvedId) ||
+        (cleanId && pTeamId === cleanId) ||
+        (resolvedName && pTeamName === resolvedName) ||
+        (cleanName && pTeamName === cleanName)
+      );
+    });
+  };
+
+  const syncTossPlayers = (fixture: MatchFixture, winnerId: string, decision: 'bat' | 'bowl') => {
+    const winnerIsA = winnerId === fixture.teamAId;
+    const batIsA = (winnerIsA && decision === 'bat') || (!winnerIsA && decision === 'bowl');
+    const batRoster = getTeamSoldRoster(
+      batIsA ? fixture.teamAId : fixture.teamBId,
+      batIsA ? fixture.teamAName : fixture.teamBName,
+      batIsA ? fixture.teamAShort : fixture.teamBShort
+    );
+    const bowlRoster = getTeamSoldRoster(
+      batIsA ? fixture.teamBId : fixture.teamAId,
+      batIsA ? fixture.teamBName : fixture.teamAName,
+      batIsA ? fixture.teamBShort : fixture.teamAShort
+    );
+    setTossStriker(batRoster[0]?.name ?? '');
+    setTossNonStriker(batRoster[1]?.name ?? '');
+    setTossBowler(bowlRoster[0]?.name ?? '');
+  };
+
   const openTossModal = (fixture: MatchFixture) => {
     setTossFixture(fixture);
     setTossWinnerId(fixture.teamAId);
     setTossDecision('bat');
-    const teamARoster = players.filter(
-      (p) => p.auctionStatus === 'sold' && (p.teamId === fixture.teamAId || p.teamName === fixture.teamAName)
-    );
-    const teamBRoster = players.filter(
-      (p) => p.auctionStatus === 'sold' && (p.teamId === fixture.teamBId || p.teamName === fixture.teamBName)
-    );
-    setTossStriker(teamARoster[0]?.name ?? '');
-    setTossNonStriker(teamARoster[1]?.name ?? '');
-    setTossBowler(teamBRoster[0]?.name ?? '');
+    syncTossPlayers(fixture, fixture.teamAId, 'bat');
   };
 
   const handleConfirmStartLive = async (e: React.FormEvent) => {
@@ -1076,18 +1182,8 @@ export function TeamManagerDrawer({
   const selectedAuctionTeam = teams.find((t) => t.id === auctionTeamId);
   const selectedAuctionPlayer = players.find((p) => p.id === auctionPlayerId);
 
-  const battingRoster = players.filter(
-    (p) =>
-      p.auctionStatus === 'sold' &&
-      (p.teamName.toLowerCase() === draftLive.battingTeam.toLowerCase() ||
-        p.teamId === teams.find((t) => t.shortCode === draftLive.battingShort)?.id)
-  );
-  const bowlingRoster = players.filter(
-    (p) =>
-      p.auctionStatus === 'sold' &&
-      (p.teamName.toLowerCase() === draftLive.bowlingTeam.toLowerCase() ||
-        p.teamId === teams.find((t) => t.shortCode === draftLive.bowlingShort)?.id)
-  );
+  const battingRoster = getTeamSoldRoster('', draftLive.battingTeam, draftLive.battingShort);
+  const bowlingRoster = getTeamSoldRoster('', draftLive.bowlingTeam, draftLive.bowlingShort);
   const battingNameOptions = battingRoster.length > 0 ? battingRoster : players;
   const bowlingNameOptions = bowlingRoster.length > 0 ? bowlingRoster : players;
 
@@ -1095,21 +1191,18 @@ export function TeamManagerDrawer({
   const tossBatIsA = tossFixture
     ? (tossWinnerIsA && tossDecision === 'bat') || (!tossWinnerIsA && tossDecision === 'bowl')
     : true;
+  const tossBatTeamId = tossFixture ? (tossBatIsA ? tossFixture.teamAId : tossFixture.teamBId) : '';
+  const tossBatTeamName = tossFixture ? (tossBatIsA ? tossFixture.teamAName : tossFixture.teamBName) : '';
+  const tossBatTeamShort = tossFixture ? (tossBatIsA ? tossFixture.teamAShort : tossFixture.teamBShort) : '';
+  const tossBowlTeamId = tossFixture ? (tossBatIsA ? tossFixture.teamBId : tossFixture.teamAId) : '';
+  const tossBowlTeamName = tossFixture ? (tossBatIsA ? tossFixture.teamBName : tossFixture.teamAName) : '';
+  const tossBowlTeamShort = tossFixture ? (tossBatIsA ? tossFixture.teamBShort : tossFixture.teamAShort) : '';
+
   const tossBatRoster = tossFixture
-    ? players.filter(
-        (p) =>
-          p.auctionStatus === 'sold' &&
-          (p.teamId === (tossBatIsA ? tossFixture.teamAId : tossFixture.teamBId) ||
-            p.teamName === (tossBatIsA ? tossFixture.teamAName : tossFixture.teamBName))
-      )
+    ? getTeamSoldRoster(tossBatTeamId, tossBatTeamName, tossBatTeamShort)
     : [];
   const tossBowlRoster = tossFixture
-    ? players.filter(
-        (p) =>
-          p.auctionStatus === 'sold' &&
-          (p.teamId === (tossBatIsA ? tossFixture.teamBId : tossFixture.teamAId) ||
-            p.teamName === (tossBatIsA ? tossFixture.teamBName : tossFixture.teamAName))
-      )
+    ? getTeamSoldRoster(tossBowlTeamId, tossBowlTeamName, tossBowlTeamShort)
     : [];
   const tossBatOptions = tossBatRoster.length > 0 ? tossBatRoster : players;
   const tossBowlOptions = tossBowlRoster.length > 0 ? tossBowlRoster : players;
@@ -2339,21 +2432,24 @@ export function TeamManagerDrawer({
                     type="button"
                     disabled={!canScorer || busy}
                     onClick={async () => {
+                      const prevLive = draftLive;
                       const swapped: LiveScore = {
                         ...draftLive,
-                        strikerName: draftLive.nonStrikerName,
+                        strikerName: draftLive.nonStrikerName.trim() || 'Striker',
                         strikerRuns: draftLive.nonStrikerRuns,
                         strikerBalls: draftLive.nonStrikerBalls,
                         strikerFours: draftLive.nonStrikerFours,
                         strikerSixes: draftLive.nonStrikerSixes,
-                        nonStrikerName: draftLive.strikerName,
+                        nonStrikerName: draftLive.strikerName.trim() || 'Non-Striker',
                         nonStrikerRuns: draftLive.strikerRuns,
                         nonStrikerBalls: draftLive.strikerBalls,
                         nonStrikerFours: draftLive.strikerFours,
                         nonStrikerSixes: draftLive.strikerSixes,
+                        bowlerName: draftLive.bowlerName.trim() || 'Bowler',
                       };
                       setDraftLive(swapped);
                       setBusy(true);
+                      setFeedback(null);
                       try {
                         if (isAdmin) {
                           await saveLiveScore(swapped);
@@ -2362,6 +2458,7 @@ export function TeamManagerDrawer({
                         }
                         showNotice('ok', `Strike swapped: ${swapped.strikerName} is now on strike.`);
                       } catch (err) {
+                        setDraftLive(prevLive);
                         showNotice(
                           'err',
                           err instanceof Error ? err.message : 'Could not swap strike.'
@@ -2467,54 +2564,41 @@ export function TeamManagerDrawer({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <label className="text-[11px] text-[#4B5B54] space-y-1">
                     <span>Striker Name</span>
-                    <input
-                      list="batting-players-list"
+                    <PlayerSelectOrInput
+                      key={`striker-${draftLive.battingShort}-${draftLive.battingTeam}`}
                       disabled={busy}
                       value={draftLive.strikerName}
-                      onChange={(e) =>
-                        setDraftLive({ ...draftLive, strikerName: e.target.value })
-                      }
-                      placeholder="Select or type striker"
+                      onChange={(next) => setDraftLive({ ...draftLive, strikerName: next })}
+                      options={battingNameOptions}
+                      placeholder="Select striker"
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                     />
                   </label>
                   <label className="text-[11px] text-[#4B5B54] space-y-1">
                     <span>Non-Striker Name</span>
-                    <input
-                      list="batting-players-list"
+                    <PlayerSelectOrInput
+                      key={`nonstriker-${draftLive.battingShort}-${draftLive.battingTeam}`}
                       disabled={busy}
                       value={draftLive.nonStrikerName}
-                      onChange={(e) =>
-                        setDraftLive({ ...draftLive, nonStrikerName: e.target.value })
-                      }
-                      placeholder="Select or type non-striker"
+                      onChange={(next) => setDraftLive({ ...draftLive, nonStrikerName: next })}
+                      options={battingNameOptions}
+                      placeholder="Select non-striker"
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                     />
                   </label>
                   <label className="text-[11px] text-[#4B5B54] space-y-1">
                     <span>Bowler Name</span>
-                    <input
-                      list="bowling-players-list"
+                    <PlayerSelectOrInput
+                      key={`bowler-${draftLive.bowlingShort}-${draftLive.bowlingTeam}`}
                       disabled={busy}
                       value={draftLive.bowlerName}
-                      onChange={(e) =>
-                        setDraftLive({ ...draftLive, bowlerName: e.target.value })
-                      }
-                      placeholder="Select or type bowler"
+                      onChange={(next) => setDraftLive({ ...draftLive, bowlerName: next })}
+                      options={bowlingNameOptions}
+                      placeholder="Select bowler"
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                     />
                   </label>
                 </div>
-                <datalist id="batting-players-list">
-                  {battingNameOptions.map((p) => (
-                    <option key={p.id} value={p.name} />
-                  ))}
-                </datalist>
-                <datalist id="bowling-players-list">
-                  {bowlingNameOptions.map((p) => (
-                    <option key={p.id} value={p.name} />
-                  ))}
-                </datalist>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
@@ -2662,14 +2746,15 @@ export function TeamManagerDrawer({
                     </label>
                     <label className="text-[11px] text-[#4B5B54] space-y-1">
                       <span>Wicket Taken By (Bowler)</span>
-                      <input
-                        list="bowling-players-list"
+                      <PlayerSelectOrInput
+                        key={`wicket-bowler-${draftLive.bowlingShort}`}
                         value={wicketBowler}
-                        onChange={(e) => {
-                          setWicketBowler(e.target.value);
+                        onChange={(next) => {
+                          setWicketBowler(next);
                           setWicketCommTouched(false);
                         }}
-                        placeholder="Bowler name"
+                        options={bowlingNameOptions}
+                        placeholder="Select bowler"
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
                       />
                     </label>
@@ -2684,24 +2769,26 @@ export function TeamManagerDrawer({
                               ? 'Stumped By (WK)'
                               : 'Run Out By (Fielder)'}
                         </span>
-                        <input
-                          list="bowling-players-list"
+                        <PlayerSelectOrInput
+                          key={`wicket-fielder-${draftLive.bowlingShort}`}
                           value={wicketFielder}
-                          onChange={(e) => {
-                            setWicketFielder(e.target.value);
+                          onChange={(next) => {
+                            setWicketFielder(next);
                             setWicketCommTouched(false);
                           }}
-                          placeholder="Select or type fielder"
+                          options={bowlingNameOptions}
+                          placeholder="Select fielder"
                           className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
                         />
                       </label>
                     )}
                     <label className="text-[11px] text-[#4B5B54] space-y-1">
                       <span>Next Batter Coming In</span>
-                      <input
-                        list="batting-players-list"
+                      <PlayerSelectOrInput
+                        key={`wicket-next-${draftLive.battingShort}`}
                         value={wicketNextBatter}
-                        onChange={(e) => setWicketNextBatter(e.target.value)}
+                        onChange={setWicketNextBatter}
+                        options={battingNameOptions}
                         placeholder="Optional next batter"
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
                       />
@@ -2715,7 +2802,8 @@ export function TeamManagerDrawer({
                           max={6}
                           value={wicketRuns}
                           onChange={(e) => {
-                            setWicketRuns(e.target.value);
+                            const cleaned = e.target.value.replace(/^0+(?=\d)/, '');
+                            setWicketRuns(cleaned);
                             setWicketCommTouched(false);
                           }}
                           className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
@@ -2976,7 +3064,11 @@ export function TeamManagerDrawer({
                 <span>Who won the toss?</span>
                 <select
                   value={tossWinnerId}
-                  onChange={(e) => setTossWinnerId(e.target.value)}
+                  onChange={(e) => {
+                    const nextWinner = e.target.value;
+                    setTossWinnerId(nextWinner);
+                    syncTossPlayers(tossFixture, nextWinner, tossDecision);
+                  }}
                   className="w-full px-2.5 py-2 text-sm bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                 >
                   <option value={tossFixture.teamAId}>{tossFixture.teamAName}</option>
@@ -2988,7 +3080,11 @@ export function TeamManagerDrawer({
                 <span>Decided to</span>
                 <select
                   value={tossDecision}
-                  onChange={(e) => setTossDecision(e.target.value as 'bat' | 'bowl')}
+                  onChange={(e) => {
+                    const nextDecision = e.target.value as 'bat' | 'bowl';
+                    setTossDecision(nextDecision);
+                    syncTossPlayers(tossFixture, tossWinnerId, nextDecision);
+                  }}
                   className="w-full px-2.5 py-2 text-sm bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                 >
                   <option value="bat">Bat First</option>
@@ -2999,50 +3095,52 @@ export function TeamManagerDrawer({
 
             <div className="space-y-2.5 pt-2 border-t border-[#EDF1EE]">
               <p className="text-xs font-medium text-[#141E1A]">
-                Opening Players ({tossBatIsA ? tossFixture.teamAName : tossFixture.teamBName} batting first)
+                Opening Players ({tossBatTeamName} batting first · {tossBatOptions.length}{' '}
+                {tossBatOptions.length === 1 ? 'player' : 'players'})
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <label className="text-[11px] text-[#4B5B54] space-y-1">
-                  <span>Striker</span>
-                  <input
-                    list="toss-bat-list"
+                  <span>Striker ({tossBatTeamName})</span>
+                  <PlayerSelectOrInput
+                    key={`toss-striker-${tossBatTeamId}-${tossBatTeamName}`}
                     value={tossStriker}
-                    onChange={(e) => setTossStriker(e.target.value)}
-                    placeholder="Opening striker"
+                    onChange={setTossStriker}
+                    options={tossBatOptions}
+                    placeholder="Select opening striker"
                     className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                   />
                 </label>
                 <label className="text-[11px] text-[#4B5B54] space-y-1">
-                  <span>Non-Striker</span>
-                  <input
-                    list="toss-bat-list"
+                  <span>Non-Striker ({tossBatTeamName})</span>
+                  <PlayerSelectOrInput
+                    key={`toss-nonstriker-${tossBatTeamId}-${tossBatTeamName}`}
                     value={tossNonStriker}
-                    onChange={(e) => setTossNonStriker(e.target.value)}
-                    placeholder="Opening non-striker"
+                    onChange={setTossNonStriker}
+                    options={tossBatOptions}
+                    placeholder="Select opening non-striker"
                     className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                   />
                 </label>
               </div>
               <label className="block text-[11px] text-[#4B5B54] space-y-1">
-                <span>Opening Bowler ({tossBatIsA ? tossFixture.teamBName : tossFixture.teamAName})</span>
-                <input
-                  list="toss-bowl-list"
+                <span>
+                  Opening Bowler ({tossBowlTeamName} · {tossBowlOptions.length}{' '}
+                  {tossBowlOptions.length === 1 ? 'player' : 'players'})
+                </span>
+                <PlayerSelectOrInput
+                  key={`toss-bowler-${tossBowlTeamId}-${tossBowlTeamName}`}
                   value={tossBowler}
-                  onChange={(e) => setTossBowler(e.target.value)}
-                  placeholder="Opening bowler"
+                  onChange={setTossBowler}
+                  options={tossBowlOptions}
+                  placeholder="Select opening bowler"
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                 />
               </label>
-              <datalist id="toss-bat-list">
-                {tossBatOptions.map((p) => (
-                  <option key={p.id} value={p.name} />
-                ))}
-              </datalist>
-              <datalist id="toss-bowl-list">
-                {tossBowlOptions.map((p) => (
-                  <option key={p.id} value={p.name} />
-                ))}
-              </datalist>
+              {tossBatRoster.length === 0 || tossBowlRoster.length === 0 ? (
+                <p className="text-[11px] text-[#8A611C]">
+                  Note: If a team has no auction-sold players yet, all registered players are listed as fallback.
+                </p>
+              ) : null}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">
