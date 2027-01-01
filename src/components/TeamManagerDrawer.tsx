@@ -224,7 +224,7 @@ export function TeamManagerDrawer({
   const [newOvers, setNewOvers] = useState('6');
   const [newDate, setNewDate] = useState('Sat, 9 Jan 2027');
   const [newTime, setNewTime] = useState('10:00');
-  const [newVenue, setNewVenue] = useState('Greenfield Oval');
+  const [newVenue, setNewVenue] = useState('Mothawada');
   const [newStatus, setNewStatus] = useState<MatchStatus>('upcoming');
 
   // Scorer state
@@ -605,7 +605,7 @@ export function TeamManagerDrawer({
         overs: Math.max(1, Math.min(90, Math.round(editingMatch.overs || 6))),
         date: editingMatch.date.trim() || 'TBD',
         time: editingMatch.time.trim() || '10:00',
-        venue: editingMatch.venue.trim() || 'Greenfield Oval',
+        venue: editingMatch.venue.trim() || 'Mothawada',
         series: `${editingMatch.format} League`,
       });
       setEditingMatch(null);
@@ -796,7 +796,7 @@ export function TeamManagerDrawer({
         overs: Math.max(1, Math.min(90, Math.round(Number(newOvers) || 6))),
         date: newDate.trim() || 'TBD',
         time: newTime.trim() || '10:00',
-        venue: newVenue.trim() || 'Greenfield Oval',
+        venue: newVenue.trim() || 'Mothawada',
         status: newStatus,
         series: `${newFormat} League`,
         teamAScore: '',

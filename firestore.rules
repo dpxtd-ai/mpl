@@ -55,56 +55,56 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
-    function hasActiveStaffDoc() {
-      return isVerifiedEmailUser()
-        && exists(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower()))
-        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.active == true;
-    }
-
     function hasActiveStaffDocRaw() {
       return isVerifiedEmailUser()
         && exists(/databases/$(database)/documents/appUsers/$(request.auth.token.email))
         && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.active == true;
     }
 
+    function hasActiveStaffDoc() {
+      return isVerifiedEmailUser()
+        && exists(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.active == true;
+    }
+
     function canManageTeams() {
       return isAdmin()
-        || (hasActiveStaffDoc()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canTeams == true)
         || (hasActiveStaffDocRaw()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canTeams == true);
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canTeams == true)
+        || (hasActiveStaffDoc()
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canTeams == true);
     }
 
     function canRegisterPlayer() {
       return isAdmin()
-        || (hasActiveStaffDoc()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canRegister == true)
         || (hasActiveStaffDocRaw()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canRegister == true);
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canRegister == true)
+        || (hasActiveStaffDoc()
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canRegister == true);
     }
 
     function canManageAuction() {
       return isAdmin()
-        || (hasActiveStaffDoc()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canAuction == true)
         || (hasActiveStaffDocRaw()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canAuction == true);
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canAuction == true)
+        || (hasActiveStaffDoc()
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canAuction == true);
     }
 
     function canManageSchedule() {
       return isAdmin()
-        || (hasActiveStaffDoc()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canSchedule == true)
         || (hasActiveStaffDocRaw()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canSchedule == true);
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canSchedule == true)
+        || (hasActiveStaffDoc()
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canSchedule == true);
     }
 
     function canManageScorer() {
       return isAdmin()
-        || (hasActiveStaffDoc()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canScorer == true)
         || (hasActiveStaffDocRaw()
-            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canScorer == true);
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email)).data.canScorer == true)
+        || (hasActiveStaffDoc()
+            && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canScorer == true);
     }
 
     function isShortString(val, minLen, maxLen) {

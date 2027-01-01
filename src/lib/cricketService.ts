@@ -49,7 +49,8 @@ export function fixSpelling(raw: string): string {
   return raw
     .replace(/Mothewada/g, 'Mothawada')
     .replace(/mothewada/g, 'mothawada')
-    .replace(/MOTHEWADA/g, 'MOTHAWADA');
+    .replace(/MOTHEWADA/g, 'MOTHAWADA')
+    .replace(/Greenfield Oval/gi, 'Mothawada');
 }
 
 /**
@@ -557,7 +558,7 @@ export function subscribeMatches(
             overs: Number(raw.overs ?? (rawFormat === 'Underarm' ? 5 : 6)),
             date: String(raw.date ?? ''),
             time: String(raw.time ?? ''),
-            venue: String(raw.venue ?? ''),
+            venue: fixSpelling(String(raw.venue ?? '')),
             status: raw.status ?? 'upcoming',
             series: fixSpelling(String(raw.series ?? '')),
             teamAScore: String(raw.teamAScore ?? raw.homeScore ?? ''),
@@ -1250,6 +1251,7 @@ function buildScorerUpdatePayload(live: LiveScore, uid: string) {
 async function collectScorerDenyDiag(docId: string, live: LiveScore): Promise<string> {
   try {
     const u = auth.currentUser;
+    const uid = u?.uid ?? '';
     const tokenRes = u ? await u.getIdTokenResult() : null;
     const tokenEmail = String(tokenRes?.claims?.email ?? '');
     const tokenVerified = Boolean(tokenRes?.claims?.email_verified);
@@ -1258,7 +1260,90 @@ async function collectScorerDenyDiag(docId: string, live: LiveScore): Promise<st
     const liveSnap = await getDoc(doc(db, 'liveScore', docId));
     const uData = userSnap?.exists() ? userSnap.data() : null;
     const lData = liveSnap.exists() ? liveSnap.data() : null;
-    return `|diag:tok=${tokenEmail}(v=${tokenVerified}),staff=${userSnap?.exists() ? 'yes' : 'no'}(act=${String(uData?.active)},scr=${String(uData?.canScorer)}),live=${liveSnap.exists() ? 'yes' : 'no'}(r:${String(lData?.runs)}->${live.runs},w:${String(lData?.wickets)}->${live.wickets},b:${String(lData?.legalBalls)}->${live.legalBalls},fmt:${String(lData?.format)}->${live.format},ov:${String(lData?.oversLimit)}->${live.oversLimit},pub:${String(lData?.isPublic)})`;
+
+    const issues: string[] = [];
+    if (uData) {
+      if (uData.active !== true) issues.push(`act:${typeof uData.active}=${String(uData.active)}`);
+      if (uData.canScorer !== true) issues.push(`scr:${typeof uData.canScorer}=${String(uData.canScorer)}`);
+    } else {
+      issues.push('noStaffDoc');
+    }
+
+    if (lData && uid) {
+      const merged: Record<string, unknown> = {
+        ...lData,
+        ...buildScorerUpdatePayload(live, uid),
+      };
+      const reqKeys = [
+        'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote',
+        'battingTeam', 'battingShort', 'bowlingTeam', 'bowlingShort',
+        'runs', 'wickets', 'legalBalls', 'oversLimit', 'target', 'inningsNumber',
+        'firstInningsSummary',
+        'strikerName', 'strikerRuns', 'strikerBalls', 'strikerFours', 'strikerSixes',
+        'nonStrikerName', 'nonStrikerRuns', 'nonStrikerBalls', 'nonStrikerFours', 'nonStrikerSixes',
+        'bowlerName', 'bowlerLegalBalls', 'bowlerMaidens', 'bowlerRuns', 'bowlerWickets',
+        'recentBalls', 'lastCommentary', 'commentaryLog',
+        'isPublic', 'updatedBy', 'updatedAt',
+      ];
+      const allowed = new Set([...reqKeys, 'activeMatchId', 'tossSummary']);
+      const missing = reqKeys.filter((k) => !(k in merged));
+      const extra = Object.keys(merged).filter((k) => !allowed.has(k));
+      if (missing.length) issues.push(`miss=${missing.join('+')}`);
+      if (extra.length) issues.push(`extra=${extra.join('+')}`);
+
+      const chkStr = (k: string, min: number, max: number) => {
+        const v = merged[k];
+        if (typeof v !== 'string' || v.length < min || v.length > max) {
+          issues.push(`${k}:${typeof v}(${typeof v === 'string' ? v.length : String(v)})`);
+        }
+      };
+      const chkNum = (k: string, min: number, max: number) => {
+        const v = merged[k];
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
+          issues.push(`${k}:${typeof v}(${String(v)})`);
+        }
+      };
+      if ('activeMatchId' in merged) chkStr('activeMatchId', 0, 128);
+      if ('tossSummary' in merged) chkStr('tossSummary', 0, 160);
+      chkStr('matchTitle', 2, 100);
+      chkStr('series', 2, 80);
+      if (merged.format !== 'Overarm' && merged.format !== 'Underarm') issues.push(`fmt:${String(merged.format)}`);
+      chkStr('venue', 2, 120);
+      if (!['upcoming', 'live', 'innings-break', 'stumps', 'completed'].includes(String(merged.status))) {
+        issues.push(`status:${String(merged.status)}`);
+      }
+      chkStr('statusNote', 0, 180);
+      chkStr('battingTeam', 2, 50);
+      chkStr('battingShort', 2, 6);
+      chkStr('bowlingTeam', 2, 50);
+      chkStr('bowlingShort', 2, 6);
+      chkNum('runs', 0, 1000);
+      chkNum('wickets', 0, 10);
+      chkNum('legalBalls', 0, 3000);
+      chkNum('oversLimit', 1, 90);
+      chkNum('target', 0, 1000);
+      chkNum('inningsNumber', 1, 4);
+      chkStr('firstInningsSummary', 0, 80);
+      chkStr('strikerName', 1, 80);
+      chkStr('nonStrikerName', 1, 80);
+      chkStr('bowlerName', 0, 80);
+      chkStr('lastCommentary', 0, 240);
+      if (merged.isPublic !== true && merged.isPublic !== false) issues.push(`isPublic:${String(merged.isPublic)}`);
+      if (!Array.isArray(merged.recentBalls) || merged.recentBalls.length > 12 || (merged.recentBalls.length > 0 && typeof merged.recentBalls[0] !== 'string')) {
+        issues.push(`recentBalls:${Array.isArray(merged.recentBalls) ? merged.recentBalls.length : typeof merged.recentBalls}`);
+      }
+      if (!Array.isArray(merged.commentaryLog) || merged.commentaryLog.length > 12 || (merged.commentaryLog.length > 0 && typeof merged.commentaryLog[0] !== 'string')) {
+        issues.push(`commentaryLog:${Array.isArray(merged.commentaryLog) ? merged.commentaryLog.length : typeof merged.commentaryLog}`);
+      }
+      if (Number(merged.runs) < Number(lData.runs)) issues.push(`r<prev(${String(lData.runs)}->${String(merged.runs)})`);
+      if (Number(merged.wickets) < Number(lData.wickets)) issues.push(`w<prev(${String(lData.wickets)}->${String(merged.wickets)})`);
+      if (Number(merged.legalBalls) < Number(lData.legalBalls)) issues.push(`b<prev(${String(lData.legalBalls)}->${String(merged.legalBalls)})`);
+      if (merged.format !== lData.format) issues.push(`fmt!=prev`);
+      if (merged.oversLimit !== lData.oversLimit) issues.push(`ov!=prev`);
+      if (merged.isPublic !== lData.isPublic) issues.push(`pub!=prev`);
+    }
+
+    return `|diag:tok=${tokenEmail}(v=${tokenVerified}),staff=${userSnap?.exists() ? 'yes' : 'no'}(act=${String(uData?.active)},scr=${String(uData?.canScorer)}),live=${liveSnap?.exists() ? 'yes' : 'no'}(r:${String(lData?.runs)}->${live.runs},w:${String(lData?.wickets)}->${live.wickets},b:${String(lData?.legalBalls)}->${live.legalBalls},pub:${String(lData?.isPublic)}),issues=${issues.length ? issues.join(',') : 'none'}`;
   } catch (dErr) {
     return `|diagErr:${dErr instanceof Error ? dErr.message : String(dErr)}`;
   }
@@ -1354,12 +1439,13 @@ export async function recordDeliveryAndScore(
       throw innerErr;
     }
   } catch (error) {
+    const diag = await collectScorerDenyDiag(docId, live);
     handleFirestoreError(
       error,
       OperationType.WRITE,
       deliveryPayload
-        ? `matchDeliveries/${deliveryId}|liveScore/${docId}#batch`
-        : `liveScore/${docId}#batch`
+        ? `matchDeliveries/${deliveryId}|liveScore/${docId}#batch${diag}`
+        : `liveScore/${docId}#batch${diag}`
     );
   }
 }
