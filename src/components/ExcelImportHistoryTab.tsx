@@ -1,6 +1,10 @@
 import { useState } from 'react';
-import { ChevronDown, Download, FileSpreadsheet, History, Trash2, Upload } from 'lucide-react';
-import { removeAuctionArchive, replacePlayersWithFreshExcel } from '../lib/cricketService';
+import { Check, ChevronDown, Download, FileSpreadsheet, History, Pencil, Trash2, Upload, X } from 'lucide-react';
+import {
+  removeAuctionArchive,
+  replacePlayersWithFreshExcel,
+  updateAuctionArchiveLeagueName,
+} from '../lib/cricketService';
 import { downloadPlayerTemplate, parsePlayersExcelFile } from '../lib/excelAuctionService';
 import type { AuctionArchive, Player, Team } from '../types/cricket';
 
@@ -29,6 +33,8 @@ export function ExcelImportHistoryTab({
   const [skippedRows, setSkippedRows] = useState<string[]>([]);
   const [confirming, setConfirming] = useState(false);
   const [expandedArchiveId, setExpandedArchiveId] = useState<string | null>(null);
+  const [editingArchiveId, setEditingArchiveId] = useState<string | null>(null);
+  const [editingLeagueName, setEditingLeagueName] = useState('');
 
   const soldCount = existingPlayers.filter((p) => p.auctionStatus === 'sold' && p.teamId).length;
 
@@ -83,10 +89,33 @@ export function ExcelImportHistoryTab({
     }
   };
 
+  const handleSaveArchiveName = async (archive: AuctionArchive) => {
+    const trimmed = editingLeagueName.trim();
+    if (!trimmed) {
+      showNotice('err', 'League name cannot be empty.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await updateAuctionArchiveLeagueName(archive.id, trimmed);
+      setEditingArchiveId(null);
+      setEditingLeagueName('');
+      showNotice('ok', `Updated archive label to "${trimmed}".`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not update archive label.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeleteArchive = async (archive: AuctionArchive) => {
     setBusy(true);
     try {
       await removeAuctionArchive(archive.id);
+      if (editingArchiveId === archive.id) {
+        setEditingArchiveId(null);
+        setEditingLeagueName('');
+      }
       showNotice('ok', `Deleted history record for "${archive.leagueName}".`);
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Could not delete history record.');
@@ -271,26 +300,73 @@ export function ExcelImportHistoryTab({
                   className="border border-[#DCE3DE] rounded-lg bg-[#FAFBF9] overflow-hidden"
                 >
                   <div className="flex items-center justify-between gap-2 px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedArchiveId(isExpanded ? null : arch.id)}
-                      className="flex-1 text-left flex items-center justify-between gap-3 cursor-pointer min-w-0"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[#141E1A] truncate">
-                          {arch.leagueName}
-                        </p>
-                        <p className="text-xs font-mono text-[#4B5B54]">
-                          {arch.archivedAtLabel} · {arch.mappedPlayersCount} mapped ·{' '}
-                          {arch.totalSpentPoints.toLocaleString()} pts spent
-                        </p>
+                    {editingArchiveId === arch.id ? (
+                      <div className="flex-1 flex items-center gap-2 min-w-0">
+                        <input
+                          value={editingLeagueName}
+                          disabled={busy}
+                          maxLength={100}
+                          onChange={(e) => setEditingLeagueName(e.target.value)}
+                          className="flex-1 min-w-0 px-2.5 py-1.5 text-sm border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleSaveArchiveName(arch)}
+                          aria-label="Save archive name"
+                          className="p-1.5 text-[#124E36] hover:bg-[#EEF6F2] rounded-md cursor-pointer shrink-0"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingArchiveId(null);
+                            setEditingLeagueName('');
+                          }}
+                          aria-label="Cancel edit"
+                          className="p-1.5 text-[#4B5B54] hover:bg-[#EDF1EE] rounded-md cursor-pointer shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
-                      <ChevronDown
-                        className={`w-4 h-4 text-[#4B5B54] shrink-0 transition-transform ${
-                          isExpanded ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedArchiveId(isExpanded ? null : arch.id)}
+                        className="flex-1 text-left flex items-center justify-between gap-3 cursor-pointer min-w-0"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#141E1A] truncate">
+                            {arch.leagueName}
+                          </p>
+                          <p className="text-xs font-mono text-[#4B5B54]">
+                            {arch.archivedAtLabel} · {arch.mappedPlayersCount} mapped ·{' '}
+                            {arch.totalSpentPoints.toLocaleString()} pts spent
+                          </p>
+                        </div>
+                        <ChevronDown
+                          className={`w-4 h-4 text-[#4B5B54] shrink-0 transition-transform ${
+                            isExpanded ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    )}
+                    {editingArchiveId !== arch.id && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingArchiveId(arch.id);
+                          setEditingLeagueName(arch.leagueName);
+                        }}
+                        aria-label={`Edit archive ${arch.leagueName}`}
+                        className="p-1.5 text-[#4B5B54] hover:text-[#124E36] cursor-pointer shrink-0"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy}

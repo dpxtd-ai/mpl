@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ImagePlus, Plus, Trash2, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, ImagePlus, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import {
   compressSlidePhoto,
   removeHomeSlide,
@@ -32,6 +32,11 @@ export function HomePageManagerTab({
   const [slideTitle, setSlideTitle] = useState('');
   const [slideSubtitle, setSlideSubtitle] = useState('');
   const [slideImage, setSlideImage] = useState('');
+
+  const [editingSlideId, setEditingSlideId] = useState<string | null>(null);
+  const [editSlideTitle, setEditSlideTitle] = useState('');
+  const [editSlideSubtitle, setEditSlideSubtitle] = useState('');
+  const [editSlideImage, setEditSlideImage] = useState('');
 
   useEffect(() => {
     setName(profile.name);
@@ -127,10 +132,56 @@ export function HomePageManagerTab({
     }
   };
 
+  const handleStartEditSlide = (slide: HomeSlide) => {
+    setEditingSlideId(slide.id);
+    setEditSlideTitle(slide.title);
+    setEditSlideSubtitle(slide.subtitle);
+    setEditSlideImage(slide.imageUrl);
+  };
+
+  const handleUploadEditSlide = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    try {
+      const compressed = await compressSlidePhoto(file);
+      setEditSlideImage(compressed);
+      showNotice('ok', 'Replacement image resized and ready to save.');
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Failed to process image.');
+    } finally {
+      setBusy(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveEditSlide = async (slide: HomeSlide) => {
+    if (!editSlideImage.trim()) {
+      showNotice('err', 'Slide image cannot be empty.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await saveHomeSlide({
+        ...slide,
+        title: editSlideTitle.trim(),
+        subtitle: editSlideSubtitle.trim(),
+        imageUrl: editSlideImage.trim(),
+      });
+      setEditingSlideId(null);
+      showNotice('ok', 'Slide updated.');
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not update slide.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDelete = async (slide: HomeSlide) => {
     setBusy(true);
     try {
       await removeHomeSlide(slide.id);
+      if (editingSlideId === slide.id) setEditingSlideId(null);
       showNotice('ok', 'Slide removed from Home Page.');
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Could not remove slide.');
@@ -265,50 +316,127 @@ export function HomePageManagerTab({
         ) : (
           <ul className="divide-y divide-[#DCE3DE] border-t border-b border-[#DCE3DE]">
             {slides.map((slide, idx) => (
-              <li key={slide.id} className="py-3 flex items-center gap-3">
-                <img
-                  src={slide.imageUrl}
-                  alt={slide.title || `Slide ${idx + 1}`}
-                  referrerPolicy="no-referrer"
-                  className="w-20 aspect-[16/10] rounded-sm object-cover bg-[#EEF2EF] border border-[#DCE3DE] shrink-0"
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-[#141E1A] truncate">
-                    {slide.title || `Slide ${idx + 1}`}
-                  </p>
-                  {slide.subtitle && (
-                    <p className="text-xs text-[#4B5B54] truncate">{slide.subtitle}</p>
-                  )}
+              <li key={slide.id} className="py-3 space-y-3">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={editingSlideId === slide.id ? editSlideImage || slide.imageUrl : slide.imageUrl}
+                    alt={slide.title || `Slide ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    className="w-20 aspect-[16/10] rounded-sm object-cover bg-[#EEF2EF] border border-[#DCE3DE] shrink-0"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-[#141E1A] truncate">
+                      {slide.title || `Slide ${idx + 1}`}
+                    </p>
+                    {slide.subtitle && (
+                      <p className="text-xs text-[#4B5B54] truncate">{slide.subtitle}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy || idx === 0}
+                      onClick={() => void handleMove(idx, -1)}
+                      aria-label="Move slide up"
+                      className="p-1.5 text-[#4B5B54] hover:text-[#141E1A] disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowUp className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || idx === slides.length - 1}
+                      onClick={() => void handleMove(idx, 1)}
+                      aria-label="Move slide down"
+                      className="p-1.5 text-[#4B5B54] hover:text-[#141E1A] disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        editingSlideId === slide.id
+                          ? setEditingSlideId(null)
+                          : handleStartEditSlide(slide)
+                      }
+                      aria-label="Edit slide"
+                      className="p-1.5 text-[#4B5B54] hover:text-[#124E36] cursor-pointer"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleDelete(slide)}
+                      aria-label="Delete slide"
+                      className="p-1.5 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    disabled={busy || idx === 0}
-                    onClick={() => void handleMove(idx, -1)}
-                    aria-label="Move slide up"
-                    className="p-1.5 text-[#4B5B54] hover:text-[#141E1A] disabled:opacity-30 cursor-pointer"
-                  >
-                    <ArrowUp className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || idx === slides.length - 1}
-                    onClick={() => void handleMove(idx, 1)}
-                    aria-label="Move slide down"
-                    className="p-1.5 text-[#4B5B54] hover:text-[#141E1A] disabled:opacity-30 cursor-pointer"
-                  >
-                    <ArrowDown className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleDelete(slide)}
-                    aria-label="Delete slide"
-                    className="p-1.5 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+
+                {editingSlideId === slide.id && (
+                  <div className="p-3 rounded-md bg-[#F6F8F6] border border-[#DCE3DE] space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[#CBD5CE] bg-white text-[#141E1A] rounded-md hover:bg-[#FAFBF9] cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Replace Photo</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={busy}
+                          onChange={handleUploadEditSlide}
+                          className="hidden"
+                        />
+                      </label>
+                      <input
+                        type="url"
+                        disabled={busy}
+                        value={editSlideImage.startsWith('data:') ? '' : editSlideImage}
+                        onChange={(e) => setEditSlideImage(e.target.value)}
+                        placeholder="Or paste new HTTPS image URL"
+                        className="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        disabled={busy}
+                        maxLength={80}
+                        value={editSlideTitle}
+                        onChange={(e) => setEditSlideTitle(e.target.value)}
+                        placeholder="Caption title"
+                        className="px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                      />
+                      <input
+                        disabled={busy}
+                        maxLength={140}
+                        value={editSlideSubtitle}
+                        onChange={(e) => setEditSlideSubtitle(e.target.value)}
+                        placeholder="Caption subtitle"
+                        className="px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSaveEditSlide(slide)}
+                        className="px-3 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer"
+                      >
+                        Save Slide
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setEditingSlideId(null)}
+                        className="px-3 py-1.5 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

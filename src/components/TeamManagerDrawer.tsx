@@ -3,6 +3,7 @@ import { signInWithPopup, type User } from 'firebase/auth';
 import {
   ArrowLeftRight,
   Gavel,
+  Pencil,
   Plus,
   Radio,
   Trash2,
@@ -16,6 +17,7 @@ import {
   compressPlayerPhoto,
   formatOvers,
   releasePlayerToPool,
+  removeLiveScore,
   removeMatchFixture,
   removePlayer,
   removeTeam,
@@ -24,6 +26,7 @@ import {
   saveMatchFixture,
   savePlayer,
   saveTeam,
+  updateLiveScoreScoring,
 } from '../lib/cricketService';
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../lib/firebase';
 import { ExcelImportHistoryTab } from './ExcelImportHistoryTab';
@@ -125,6 +128,15 @@ export function TeamManagerDrawer({
   // Scorer state
   const [commentaryInput, setCommentaryInput] = useState('');
   const [draftLive, setDraftLive] = useState<LiveScore>(live);
+  const [confirmResetLive, setConfirmResetLive] = useState(false);
+
+  // Admin inline edit state
+  const [editingTeam, setEditingTeam] = useState<Team | null>(null);
+  const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
+  const [editingMatch, setEditingMatch] = useState<MatchFixture | null>(null);
+  const [editingSaleId, setEditingSaleId] = useState<string | null>(null);
+  const [editingSaleTeamId, setEditingSaleTeamId] = useState('');
+  const [editingSalePoints, setEditingSalePoints] = useState('');
 
   useEffect(() => {
     setTab(initialTab);
@@ -244,6 +256,16 @@ export function TeamManagerDrawer({
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canTeams || newTeamName.trim().length < 2) return;
+    const teamId = sanitizeId(`team-${newTeamName}`);
+    if (teams.some((t) => t.id === teamId)) {
+      showNotice(
+        'err',
+        isAdmin
+          ? 'A team with this name already exists. Use Edit on the list below to modify it.'
+          : 'A team with this name already exists. Only Admin can edit existing teams.'
+      );
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
@@ -252,7 +274,7 @@ export function TeamManagerDrawer({
         .toUpperCase()
         .slice(0, 6);
       const team: Team = {
-        id: sanitizeId(`team-${newTeamName}`),
+        id: teamId,
         name: newTeamName.trim(),
         shortCode: code,
         ownerName: newTeamOwner.trim() || 'Team Owner',
@@ -268,6 +290,130 @@ export function TeamManagerDrawer({
       showNotice('ok', `Created team ${team.name} with ${pts.toLocaleString()} points credit.`);
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Could not create team.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveTeamEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !editingTeam || editingTeam.name.trim().length < 2) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const original = teams.find((t) => t.id === editingTeam.id);
+      const spent = original ? Math.max(0, original.totalPoints - original.remainingPoints) : 0;
+      const newTotal = Math.max(spent, Math.round(editingTeam.totalPoints || 0));
+      await saveTeam({
+        ...editingTeam,
+        name: editingTeam.name.trim(),
+        shortCode: editingTeam.shortCode.trim().toUpperCase().slice(0, 6) || 'TM',
+        ownerName: editingTeam.ownerName.trim() || 'Team Owner',
+        totalPoints: newTotal,
+        remainingPoints: Math.max(0, newTotal - spent),
+      });
+      setEditingTeam(null);
+      showNotice('ok', `Updated team ${editingTeam.name.trim()}.`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not update team.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEditPlayerPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingPlayer) return;
+    setBusy(true);
+    try {
+      const compressed = await compressPlayerPhoto(file);
+      setEditingPlayer({ ...editingPlayer, photoUrl: compressed });
+      showNotice('ok', 'Replacement photo ready to save.');
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Failed to process photo.');
+    } finally {
+      setBusy(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSavePlayerEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !editingPlayer || editingPlayer.name.trim().length < 2) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await savePlayer({
+        ...editingPlayer,
+        name: editingPlayer.name.trim(),
+        jerseyNumber: Math.max(0, Math.min(99, Math.round(editingPlayer.jerseyNumber || 0))),
+        basePoints: Math.max(0, Math.round(editingPlayer.basePoints || 0)),
+        battingStyle: editingPlayer.battingStyle.trim() || 'Right-hand bat',
+        bowlingStyle: editingPlayer.bowlingStyle.trim() || 'None',
+        bio: editingPlayer.bio.trim(),
+        matches: Math.max(0, Math.round(editingPlayer.matches || 0)),
+        runs: Math.max(0, Math.round(editingPlayer.runs || 0)),
+        wickets: Math.max(0, Math.round(editingPlayer.wickets || 0)),
+        catches: Math.max(0, Math.round(editingPlayer.catches || 0)),
+      });
+      setEditingPlayer(null);
+      showNotice('ok', `Updated player ${editingPlayer.name.trim()}.`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not update player.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveMatchEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !editingMatch) return;
+    const teamA = teams.find((t) => t.id === editingMatch.teamAId);
+    const teamB = teams.find((t) => t.id === editingMatch.teamBId);
+    if (teamA && teamB && teamA.id === teamB.id) {
+      showNotice('err', 'Please choose two different teams.');
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await saveMatchFixture({
+        ...editingMatch,
+        teamAName: teamA ? teamA.name : editingMatch.teamAName,
+        teamAShort: teamA ? teamA.shortCode : editingMatch.teamAShort,
+        teamBName: teamB ? teamB.name : editingMatch.teamBName,
+        teamBShort: teamB ? teamB.shortCode : editingMatch.teamBShort,
+        overs: Math.max(1, Math.min(90, Math.round(editingMatch.overs || 6))),
+        date: editingMatch.date.trim() || 'TBD',
+        time: editingMatch.time.trim() || '10:00',
+        venue: editingMatch.venue.trim() || 'Greenfield Oval',
+        series: `${editingMatch.format} League`,
+      });
+      setEditingMatch(null);
+      showNotice('ok', 'Match fixture updated.');
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not update match.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateAuctionSale = async (player: Player) => {
+    if (!isAdmin) return;
+    const targetTeam = teams.find((t) => t.id === editingSaleTeamId);
+    if (!targetTeam) {
+      showNotice('err', 'Select a team for this player.');
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const pts = Number(editingSalePoints) || 0;
+      await assignPlayerToTeam(player, targetTeam, pts, teams);
+      setEditingSaleId(null);
+      showNotice('ok', `Updated ${player.name} → ${targetTeam.name} (${pts.toLocaleString()} pts).`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not update auction sale.');
     } finally {
       setBusy(false);
     }
@@ -352,11 +498,20 @@ export function TeamManagerDrawer({
       showNotice('err', 'Select both a registered player and a buying team.');
       return;
     }
+    if (!isAdmin && player.auctionStatus === 'sold') {
+      showNotice('err', 'Only Admin can edit or reassign an already sold player.');
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
       const pts = Number(auctionBuyPoints) || 0;
       await assignPlayerToTeam(player, team, pts, teams);
+      if (!isAdmin) {
+        const nextUnsold = players.find((p) => p.id !== player.id && p.auctionStatus === 'unsold');
+        setAuctionPlayerId(nextUnsold?.id ?? '');
+        setAuctionBuyPoints(String(nextUnsold?.basePoints || 500));
+      }
       showNotice(
         'ok',
         `${player.name} sold to ${team.name} for ${pts.toLocaleString()} pts! Credit deducted automatically.`
@@ -369,7 +524,7 @@ export function TeamManagerDrawer({
   };
 
   const handleReleasePlayer = async (player: Player) => {
-    if (!canAuction) return;
+    if (!isAdmin) return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -531,7 +686,11 @@ export function TeamManagerDrawer({
         next.nonStrikerSixes = tmp.s;
       }
 
-      await saveLiveScore(next);
+      if (isAdmin) {
+        await saveLiveScore(next);
+      } else {
+        await updateLiveScoreScoring(next);
+      }
       setDraftLive(next);
       setCommentaryInput('');
       showNotice(
@@ -714,35 +873,118 @@ export function TeamManagerDrawer({
 
               <ul className="divide-y divide-[#EDF1EE]">
                 {teams.map((t) => (
-                  <li key={t.id} className="py-3 flex items-center justify-between gap-3 text-sm">
-                    <div>
-                      <p className="font-medium text-[#141E1A]">
-                        {t.name} <span className="font-mono text-xs text-[#64756D]">({t.shortCode})</span>
-                      </p>
-                      <p className="text-xs text-[#4B5B54] font-mono tabular-nums">
-                        Credit: {t.remainingPoints.toLocaleString()} / {t.totalPoints.toLocaleString()} pts · {t.playersCount} players
-                      </p>
+                  <li key={t.id} className="py-3 space-y-3 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="font-medium text-[#141E1A]">
+                          {t.name} <span className="font-mono text-xs text-[#64756D]">({t.shortCode})</span>
+                        </p>
+                        <p className="text-xs text-[#4B5B54] font-mono tabular-nums">
+                          Owner: {t.ownerName} · Credit: {t.remainingPoints.toLocaleString()} / {t.totalPoints.toLocaleString()} pts · {t.playersCount} players
+                        </p>
+                      </div>
+                      {isAdmin && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              setEditingTeam(editingTeam?.id === t.id ? null : { ...t })
+                            }
+                            aria-label={`Edit ${t.name}`}
+                            className="p-2 text-[#4B5B54] hover:text-[#124E36] cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          {isLiveSynced && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await removeTeam(t.id);
+                                  if (editingTeam?.id === t.id) setEditingTeam(null);
+                                  showNotice('ok', `Deleted team ${t.name}.`);
+                                } catch (err) {
+                                  showNotice('err', err instanceof Error ? err.message : 'Delete failed.');
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              aria-label={`Delete ${t.name}`}
+                              className="p-2 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    {canTeams && isLiveSynced && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            await removeTeam(t.id);
-                            showNotice('ok', `Deleted team ${t.name}.`);
-                          } catch (err) {
-                            showNotice('err', err instanceof Error ? err.message : 'Delete failed.');
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                        aria-label={`Delete ${t.name}`}
-                        className="p-2 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
+
+                    {isAdmin && editingTeam?.id === t.id && (
+                      <form
+                        onSubmit={handleSaveTeamEdit}
+                        className="p-3 rounded-md bg-[#F6F8F6] border border-[#DCE3DE] space-y-2.5"
                       >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <input
+                            required
+                            disabled={busy}
+                            value={editingTeam.name}
+                            onChange={(e) => setEditingTeam({ ...editingTeam, name: e.target.value })}
+                            placeholder="Team name"
+                            className="sm:col-span-2 px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                          />
+                          <input
+                            required
+                            maxLength={6}
+                            disabled={busy}
+                            value={editingTeam.shortCode}
+                            onChange={(e) => setEditingTeam({ ...editingTeam, shortCode: e.target.value })}
+                            placeholder="Code"
+                            className="px-2.5 py-1.5 text-xs font-mono uppercase border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            disabled={busy}
+                            value={editingTeam.ownerName}
+                            onChange={(e) => setEditingTeam({ ...editingTeam, ownerName: e.target.value })}
+                            placeholder="Owner / Captain name"
+                            className="px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                          />
+                          <input
+                            type="number"
+                            min={Math.max(0, t.totalPoints - t.remainingPoints)}
+                            required
+                            disabled={busy}
+                            value={editingTeam.totalPoints}
+                            onChange={(e) =>
+                              setEditingTeam({ ...editingTeam, totalPoints: Number(e.target.value) })
+                            }
+                            placeholder="Total purse points"
+                            className="px-2.5 py-1.5 text-xs font-mono tabular-nums border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="submit"
+                            disabled={busy}
+                            className="px-3 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer"
+                          >
+                            Save Team
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setEditingTeam(null)}
+                            className="px-3 py-1.5 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
                     )}
                   </li>
                 ))}
@@ -882,49 +1124,241 @@ export function TeamManagerDrawer({
                   <li className="py-4 text-xs text-[#4B5B54]">No players registered yet.</li>
                 ) : (
                   players.map((p) => (
-                    <li key={p.id} className="py-3 flex items-center justify-between gap-3 text-sm">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {p.photoUrl ? (
-                          <img
-                            src={p.photoUrl}
-                            alt={p.name}
-                            className="w-8 h-8 rounded-sm object-cover shrink-0"
-                          />
-                        ) : (
-                          <span className="w-8 h-8 rounded-sm bg-[#EEF2EF] inline-flex items-center justify-center text-[#4B5B54] shrink-0">
-                            <UserIcon className="w-4 h-4" aria-hidden="true" />
-                          </span>
-                        )}
-                        <div className="min-w-0">
-                          <p className="font-medium text-[#141E1A] truncate">{p.name}</p>
-                          <p className="text-xs text-[#4B5B54] font-mono tabular-nums">
-                            Base {p.basePoints.toLocaleString()} pts ·{' '}
-                            {p.auctionStatus === 'sold'
-                              ? `Sold to ${p.teamName} (${p.soldPoints.toLocaleString()} pts)`
-                              : 'Unsold'}
-                          </p>
+                    <li key={p.id} className="py-3 space-y-3 text-sm">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {p.photoUrl ? (
+                            <img
+                              src={p.photoUrl}
+                              alt={p.name}
+                              className="w-8 h-8 rounded-sm object-cover shrink-0"
+                            />
+                          ) : (
+                            <span className="w-8 h-8 rounded-sm bg-[#EEF2EF] inline-flex items-center justify-center text-[#4B5B54] shrink-0">
+                              <UserIcon className="w-4 h-4" aria-hidden="true" />
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-medium text-[#141E1A] truncate">{p.name}</p>
+                            <p className="text-xs text-[#4B5B54] font-mono tabular-nums">
+                              #{p.jerseyNumber} · Base {p.basePoints.toLocaleString()} pts ·{' '}
+                              {p.auctionStatus === 'sold'
+                                ? `Sold to ${p.teamName} (${p.soldPoints.toLocaleString()} pts)`
+                                : 'Unsold'}
+                            </p>
+                          </div>
                         </div>
+                        {isAdmin && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                setEditingPlayer(editingPlayer?.id === p.id ? null : { ...p })
+                              }
+                              aria-label={`Edit ${p.name}`}
+                              className="p-2 text-[#4B5B54] hover:text-[#124E36] cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await removePlayer(p, teams);
+                                  if (editingPlayer?.id === p.id) setEditingPlayer(null);
+                                  showNotice('ok', `Removed ${p.name} and refunded any spent points.`);
+                                } catch (err) {
+                                  showNotice('err', err instanceof Error ? err.message : 'Delete failed.');
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              aria-label={`Remove ${p.name}`}
+                              className="p-2 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      {canRegister && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={async () => {
-                            setBusy(true);
-                            try {
-                              await removePlayer(p, teams);
-                              showNotice('ok', `Removed ${p.name} and refunded any spent points.`);
-                            } catch (err) {
-                              showNotice('err', err instanceof Error ? err.message : 'Delete failed.');
-                            } finally {
-                              setBusy(false);
-                            }
-                          }}
-                          aria-label={`Remove ${p.name}`}
-                          className="p-2 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
+
+                      {isAdmin && editingPlayer?.id === p.id && (
+                        <form
+                          onSubmit={handleSavePlayerEdit}
+                          className="p-3 rounded-md bg-[#F6F8F6] border border-[#DCE3DE] space-y-2.5"
                         >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[#CBD5CE] bg-white text-[#141E1A] rounded-md cursor-pointer">
+                              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Change Photo</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={busy}
+                                onChange={handleEditPlayerPhotoUpload}
+                                className="hidden"
+                              />
+                            </label>
+                            <input
+                              type="url"
+                              disabled={busy}
+                              value={editingPlayer.photoUrl.startsWith('data:') ? '' : editingPlayer.photoUrl}
+                              onChange={(e) =>
+                                setEditingPlayer({ ...editingPlayer, photoUrl: e.target.value })
+                              }
+                              placeholder="Or HTTPS image URL"
+                              className="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <input
+                              required
+                              disabled={busy}
+                              value={editingPlayer.name}
+                              onChange={(e) => setEditingPlayer({ ...editingPlayer, name: e.target.value })}
+                              placeholder="Player name"
+                              className="sm:col-span-2 px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              max={99}
+                              disabled={busy}
+                              value={editingPlayer.jerseyNumber}
+                              onChange={(e) =>
+                                setEditingPlayer({ ...editingPlayer, jerseyNumber: Number(e.target.value) })
+                              }
+                              placeholder="Jersey #"
+                              className="px-2.5 py-1.5 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <select
+                              disabled={busy}
+                              value={editingPlayer.role}
+                              onChange={(e) =>
+                                setEditingPlayer({ ...editingPlayer, role: e.target.value as PlayerRole })
+                              }
+                              className="px-2 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            >
+                              <option value="batter">Batter</option>
+                              <option value="bowler">Bowler</option>
+                              <option value="all-rounder">All-Rounder</option>
+                              <option value="wicketkeeper">Wicketkeeper</option>
+                            </select>
+                            <input
+                              type="number"
+                              min={0}
+                              disabled={busy}
+                              value={editingPlayer.basePoints}
+                              onChange={(e) =>
+                                setEditingPlayer({ ...editingPlayer, basePoints: Number(e.target.value) })
+                              }
+                              placeholder="Base pts"
+                              className="px-2 py-1.5 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                            <input
+                              disabled={busy}
+                              value={editingPlayer.battingStyle}
+                              onChange={(e) =>
+                                setEditingPlayer({ ...editingPlayer, battingStyle: e.target.value })
+                              }
+                              placeholder="Batting style"
+                              className="px-2 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                            <input
+                              disabled={busy}
+                              value={editingPlayer.bowlingStyle}
+                              onChange={(e) =>
+                                setEditingPlayer({ ...editingPlayer, bowlingStyle: e.target.value })
+                              }
+                              placeholder="Bowling style"
+                              className="px-2 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                          </div>
+                          <div className="grid grid-cols-4 gap-2">
+                            <label className="text-[11px] text-[#4B5B54]">
+                              Matches
+                              <input
+                                type="number"
+                                min={0}
+                                disabled={busy}
+                                value={editingPlayer.matches}
+                                onChange={(e) =>
+                                  setEditingPlayer({ ...editingPlayer, matches: Number(e.target.value) })
+                                }
+                                className="mt-0.5 w-full px-2 py-1 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                              />
+                            </label>
+                            <label className="text-[11px] text-[#4B5B54]">
+                              Runs
+                              <input
+                                type="number"
+                                min={0}
+                                disabled={busy}
+                                value={editingPlayer.runs}
+                                onChange={(e) =>
+                                  setEditingPlayer({ ...editingPlayer, runs: Number(e.target.value) })
+                                }
+                                className="mt-0.5 w-full px-2 py-1 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                              />
+                            </label>
+                            <label className="text-[11px] text-[#4B5B54]">
+                              Wickets
+                              <input
+                                type="number"
+                                min={0}
+                                disabled={busy}
+                                value={editingPlayer.wickets}
+                                onChange={(e) =>
+                                  setEditingPlayer({ ...editingPlayer, wickets: Number(e.target.value) })
+                                }
+                                className="mt-0.5 w-full px-2 py-1 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                              />
+                            </label>
+                            <label className="text-[11px] text-[#4B5B54]">
+                              Catches
+                              <input
+                                type="number"
+                                min={0}
+                                disabled={busy}
+                                value={editingPlayer.catches}
+                                onChange={(e) =>
+                                  setEditingPlayer({ ...editingPlayer, catches: Number(e.target.value) })
+                                }
+                                className="mt-0.5 w-full px-2 py-1 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                              />
+                            </label>
+                          </div>
+                          <textarea
+                            rows={2}
+                            disabled={busy}
+                            value={editingPlayer.bio}
+                            onChange={(e) => setEditingPlayer({ ...editingPlayer, bio: e.target.value })}
+                            placeholder="Bio / note"
+                            className="w-full px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="submit"
+                              disabled={busy}
+                              className="px-3 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer"
+                            >
+                              Save Player
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setEditingPlayer(null)}
+                              className="px-3 py-1.5 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
                       )}
                     </li>
                   ))
@@ -962,11 +1396,13 @@ export function TeamManagerDrawer({
                     className="w-full px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
                   >
                     <option value="">Select a player…</option>
-                    {players.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.auctionStatus === 'sold' ? `Sold · ${p.teamName}` : `Unsold · Base ${p.basePoints}`})
-                      </option>
-                    ))}
+                    {players
+                      .filter((p) => isAdmin || p.auctionStatus === 'unsold')
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.auctionStatus === 'sold' ? `Sold · ${p.teamName}` : `Unsold · Base ${p.basePoints}`})
+                        </option>
+                      ))}
                   </select>
                 </label>
 
@@ -1039,23 +1475,85 @@ export function TeamManagerDrawer({
                       .map((p) => (
                         <li
                           key={p.id}
-                          className="py-3 flex items-center justify-between gap-3 text-sm"
+                          className="py-3 space-y-2.5 text-sm"
                         >
-                          <div>
-                            <p className="font-medium text-[#141E1A]">{p.name}</p>
-                            <p className="text-xs text-[#4B5B54] font-mono tabular-nums">
-                              {p.teamName} · {p.soldPoints.toLocaleString()} pts
-                            </p>
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <p className="font-medium text-[#141E1A]">{p.name}</p>
+                              <p className="text-xs text-[#4B5B54] font-mono tabular-nums">
+                                {p.teamName} · {p.soldPoints.toLocaleString()} pts
+                              </p>
+                            </div>
+                            {isAdmin && (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    if (editingSaleId === p.id) {
+                                      setEditingSaleId(null);
+                                    } else {
+                                      setEditingSaleId(p.id);
+                                      setEditingSaleTeamId(p.teamId);
+                                      setEditingSalePoints(String(p.soldPoints));
+                                    }
+                                  }}
+                                  aria-label={`Edit sale for ${p.name}`}
+                                  className="p-1.5 text-[#4B5B54] hover:text-[#124E36] cursor-pointer"
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleReleasePlayer(p)}
+                                  className="px-3 py-1 text-xs font-medium border border-[#CBD5CE] rounded-md text-[#141E1A] hover:border-[#9E2A2B] hover:text-[#9E2A2B] cursor-pointer whitespace-nowrap"
+                                >
+                                  Release & Refund
+                                </button>
+                              </div>
+                            )}
                           </div>
-                          {canAuction && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleReleasePlayer(p)}
-                              className="px-3 py-1 text-xs font-medium border border-[#CBD5CE] rounded-md text-[#141E1A] hover:border-[#9E2A2B] hover:text-[#9E2A2B] cursor-pointer whitespace-nowrap"
-                            >
-                              Release & Refund
-                            </button>
+
+                          {isAdmin && editingSaleId === p.id && (
+                            <div className="p-3 rounded-md bg-[#F6F8F6] border border-[#DCE3DE] flex flex-wrap items-center gap-2">
+                              <select
+                                disabled={busy}
+                                value={editingSaleTeamId}
+                                onChange={(e) => setEditingSaleTeamId(e.target.value)}
+                                className="flex-1 min-w-[140px] px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                              >
+                                {teams.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name} ({t.remainingPoints.toLocaleString()} left)
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="number"
+                                min={0}
+                                disabled={busy}
+                                value={editingSalePoints}
+                                onChange={(e) => setEditingSalePoints(e.target.value)}
+                                className="w-28 px-2.5 py-1.5 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                              />
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleUpdateAuctionSale(p)}
+                                className="px-3 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] cursor-pointer"
+                              >
+                                Save Sale
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setEditingSaleId(null)}
+                                className="px-3 py-1.5 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
                           )}
                         </li>
                       ))
@@ -1189,67 +1687,211 @@ export function TeamManagerDrawer({
                   matches.map((m) => (
                     <li
                       key={m.id}
-                      className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                      className="py-3 space-y-3 text-sm"
                     >
-                      <div>
-                        <p className="font-medium text-[#141E1A]">
-                          {m.teamAName} vs {m.teamBName}
-                        </p>
-                        <p className="text-xs text-[#4B5B54]">
-                          {m.format} · {m.overs} ov · {m.date} · {m.status}
-                        </p>
-                      </div>
-                      {canSchedule && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={async () => {
-                              setBusy(true);
-                              try {
-                                await activateMatchLive(m);
-                                setTab('scorer');
-                                showNotice(
-                                  'ok',
-                                  `${m.teamAName} vs ${m.teamBName} is now LIVE!`
-                                );
-                              } catch (err) {
-                                showNotice(
-                                  'err',
-                                  err instanceof Error ? err.message : 'Failed to start match.'
-                                );
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] cursor-pointer whitespace-nowrap"
-                          >
-                            <Radio className="w-3 h-3" aria-hidden="true" />
-                            Start Live
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={async () => {
-                              setBusy(true);
-                              try {
-                                await removeMatchFixture(m.id);
-                                showNotice('ok', 'Fixture deleted.');
-                              } catch (err) {
-                                showNotice(
-                                  'err',
-                                  err instanceof Error ? err.message : 'Delete failed.'
-                                );
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                            aria-label="Delete fixture"
-                            className="p-2 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="font-medium text-[#141E1A]">
+                            {m.teamAName} vs {m.teamBName}
+                          </p>
+                          <p className="text-xs text-[#4B5B54]">
+                            {m.format} · {m.overs} ov · {m.date} · {m.status}
+                          </p>
                         </div>
+                        {isAdmin && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await activateMatchLive(m);
+                                  setTab('scorer');
+                                  showNotice(
+                                    'ok',
+                                    `${m.teamAName} vs ${m.teamBName} is now LIVE!`
+                                  );
+                                } catch (err) {
+                                  showNotice(
+                                    'err',
+                                    err instanceof Error ? err.message : 'Failed to start match.'
+                                  );
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] cursor-pointer whitespace-nowrap"
+                            >
+                              <Radio className="w-3 h-3" aria-hidden="true" />
+                              Start Live
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                setEditingMatch(editingMatch?.id === m.id ? null : { ...m })
+                              }
+                              aria-label="Edit fixture"
+                              className="p-2 text-[#4B5B54] hover:text-[#124E36] cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await removeMatchFixture(m.id);
+                                  if (editingMatch?.id === m.id) setEditingMatch(null);
+                                  showNotice('ok', 'Fixture deleted.');
+                                } catch (err) {
+                                  showNotice(
+                                    'err',
+                                    err instanceof Error ? err.message : 'Delete failed.'
+                                  );
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              aria-label="Delete fixture"
+                              className="p-2 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {isAdmin && editingMatch?.id === m.id && (
+                        <form
+                          onSubmit={handleSaveMatchEdit}
+                          className="p-3 rounded-md bg-[#F6F8F6] border border-[#DCE3DE] space-y-2.5"
+                        >
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              disabled={busy}
+                              value={editingMatch.teamAId}
+                              onChange={(e) => setEditingMatch({ ...editingMatch, teamAId: e.target.value })}
+                              className="px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            >
+                              {teams.map((t) => (
+                                <option key={t.id} value={t.id}>{t.name}</option>
+                              ))}
+                            </select>
+                            <select
+                              disabled={busy}
+                              value={editingMatch.teamBId}
+                              onChange={(e) => setEditingMatch({ ...editingMatch, teamBId: e.target.value })}
+                              className="px-2.5 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            >
+                              {teams.map((t) => (
+                                <option key={t.id} value={t.id}>{t.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2">
+                            <select
+                              disabled={busy}
+                              value={editingMatch.format}
+                              onChange={(e) =>
+                                setEditingMatch({ ...editingMatch, format: e.target.value as MatchFormat })
+                              }
+                              className="px-2 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            >
+                              <option value="Overarm">Overarm</option>
+                              <option value="Underarm">Underarm</option>
+                            </select>
+                            <input
+                              type="number"
+                              min={1}
+                              max={90}
+                              disabled={busy}
+                              value={editingMatch.overs}
+                              onChange={(e) =>
+                                setEditingMatch({ ...editingMatch, overs: Number(e.target.value) })
+                              }
+                              placeholder="Overs"
+                              className="px-2 py-1.5 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                            <select
+                              disabled={busy}
+                              value={editingMatch.status}
+                              onChange={(e) =>
+                                setEditingMatch({ ...editingMatch, status: e.target.value as MatchStatus })
+                              }
+                              className="px-2 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            >
+                              <option value="upcoming">Upcoming</option>
+                              <option value="live">Live</option>
+                              <option value="completed">Completed</option>
+                            </select>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2">
+                            <input
+                              disabled={busy}
+                              value={editingMatch.date}
+                              onChange={(e) => setEditingMatch({ ...editingMatch, date: e.target.value })}
+                              placeholder="Date"
+                              className="px-2 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                            <input
+                              disabled={busy}
+                              value={editingMatch.time}
+                              onChange={(e) => setEditingMatch({ ...editingMatch, time: e.target.value })}
+                              placeholder="Time"
+                              className="px-2 py-1.5 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                            <input
+                              disabled={busy}
+                              value={editingMatch.venue}
+                              onChange={(e) => setEditingMatch({ ...editingMatch, venue: e.target.value })}
+                              placeholder="Ground"
+                              className="px-2 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              disabled={busy}
+                              value={editingMatch.teamAScore}
+                              onChange={(e) => setEditingMatch({ ...editingMatch, teamAScore: e.target.value })}
+                              placeholder="Team A score (e.g. 68/3)"
+                              className="px-2 py-1.5 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                            <input
+                              disabled={busy}
+                              value={editingMatch.teamBScore}
+                              onChange={(e) => setEditingMatch({ ...editingMatch, teamBScore: e.target.value })}
+                              placeholder="Team B score (e.g. 69/2)"
+                              className="px-2 py-1.5 text-xs font-mono border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                            />
+                          </div>
+                          <input
+                            disabled={busy}
+                            value={editingMatch.resultSummary}
+                            onChange={(e) => setEditingMatch({ ...editingMatch, resultSummary: e.target.value })}
+                            placeholder="Result summary (optional)"
+                            className="w-full px-2 py-1.5 text-xs border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="submit"
+                              disabled={busy}
+                              className="px-3 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer"
+                            >
+                              Save Match
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setEditingMatch(null)}
+                              className="px-3 py-1.5 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
                       )}
                     </li>
                   ))
@@ -1294,8 +1936,14 @@ export function TeamManagerDrawer({
                     if (canScorer) {
                       setBusy(true);
                       try {
-                        await saveLiveScore(swapped);
+                        if (isAdmin) {
+                          await saveLiveScore(swapped);
+                        } else {
+                          await updateLiveScoreScoring(swapped);
+                        }
                         showNotice('ok', 'Strike swapped.');
+                      } catch (err) {
+                        showNotice('err', err instanceof Error ? err.message : 'Could not swap strike.');
                       } finally {
                         setBusy(false);
                       }
@@ -1337,78 +1985,165 @@ export function TeamManagerDrawer({
                 ))}
               </div>
 
-              <div className="pt-4 border-t border-[#DCE3DE] grid grid-cols-2 gap-3">
-                <label className="text-xs text-[#4B5B54] space-y-1">
-                  <span>Match Status</span>
-                  <select
-                    value={draftLive.status}
-                    disabled={!canScorer}
-                    onChange={(e) =>
-                      setDraftLive({ ...draftLive, status: e.target.value as LiveMatchStatus })
-                    }
-                    className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
-                  >
-                    <option value="upcoming">Standby</option>
-                    <option value="live">Live</option>
-                    <option value="innings-break">Innings Break</option>
-                    <option value="completed">Completed</option>
-                  </select>
-                </label>
-                <label className="text-xs text-[#4B5B54] space-y-1">
-                  <span>Format</span>
-                  <select
-                    value={draftLive.format}
-                    disabled={!canScorer}
-                    onChange={(e) =>
-                      setDraftLive({ ...draftLive, format: e.target.value as MatchFormat })
-                    }
-                    className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
-                  >
-                    <option value="Overarm">Overarm</option>
-                    <option value="Underarm">Underarm</option>
-                  </select>
-                </label>
-                <label className="text-xs text-[#4B5B54] space-y-1">
-                  <span>Striker</span>
-                  <input
-                    disabled={!canScorer}
-                    value={draftLive.strikerName}
-                    onChange={(e) =>
-                      setDraftLive({ ...draftLive, strikerName: e.target.value })
-                    }
-                    className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
-                  />
-                </label>
-                <label className="text-xs text-[#4B5B54] space-y-1">
-                  <span>Bowler</span>
-                  <input
-                    disabled={!canScorer}
-                    value={draftLive.bowlerName}
-                    onChange={(e) =>
-                      setDraftLive({ ...draftLive, bowlerName: e.target.value })
-                    }
-                    className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
-                  />
-                </label>
-              </div>
-              <button
-                type="button"
-                disabled={!canScorer || busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await saveLiveScore(draftLive);
-                    showNotice('ok', 'Live scoreboard saved.');
-                  } catch (err) {
-                    showNotice('err', err instanceof Error ? err.message : 'Save failed.');
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-                className="px-4 py-2 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-40 cursor-pointer"
-              >
-                Save Score Details
-              </button>
+              {isAdmin && (
+                <>
+                  <div className="pt-4 border-t border-[#DCE3DE] grid grid-cols-2 gap-3">
+                    <label className="text-xs text-[#4B5B54] space-y-1">
+                      <span>Match Status</span>
+                      <select
+                        value={draftLive.status}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftLive({ ...draftLive, status: e.target.value as LiveMatchStatus })
+                        }
+                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
+                      >
+                        <option value="upcoming">Standby</option>
+                        <option value="live">Live</option>
+                        <option value="innings-break">Innings Break</option>
+                        <option value="completed">Completed</option>
+                      </select>
+                    </label>
+                    <label className="text-xs text-[#4B5B54] space-y-1">
+                      <span>Format</span>
+                      <select
+                        value={draftLive.format}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setDraftLive({ ...draftLive, format: e.target.value as MatchFormat })
+                        }
+                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
+                      >
+                        <option value="Overarm">Overarm</option>
+                        <option value="Underarm">Underarm</option>
+                      </select>
+                    </label>
+                    <label className="text-xs text-[#4B5B54] space-y-1">
+                      <span>Runs</span>
+                      <input
+                        type="number"
+                        min={0}
+                        disabled={busy}
+                        value={draftLive.runs}
+                        onChange={(e) =>
+                          setDraftLive({ ...draftLive, runs: Math.max(0, Number(e.target.value)) })
+                        }
+                        className="w-full px-2.5 py-2 text-sm font-mono border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                      />
+                    </label>
+                    <label className="text-xs text-[#4B5B54] space-y-1">
+                      <span>Wickets</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10}
+                        disabled={busy}
+                        value={draftLive.wickets}
+                        onChange={(e) =>
+                          setDraftLive({
+                            ...draftLive,
+                            wickets: Math.max(0, Math.min(10, Number(e.target.value))),
+                          })
+                        }
+                        className="w-full px-2.5 py-2 text-sm font-mono border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                      />
+                    </label>
+                    <label className="text-xs text-[#4B5B54] space-y-1">
+                      <span>Striker</span>
+                      <input
+                        disabled={busy}
+                        value={draftLive.strikerName}
+                        onChange={(e) =>
+                          setDraftLive({ ...draftLive, strikerName: e.target.value })
+                        }
+                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                      />
+                    </label>
+                    <label className="text-xs text-[#4B5B54] space-y-1">
+                      <span>Bowler</span>
+                      <input
+                        disabled={busy}
+                        value={draftLive.bowlerName}
+                        onChange={(e) =>
+                          setDraftLive({ ...draftLive, bowlerName: e.target.value })
+                        }
+                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                      />
+                    </label>
+                    <label className="col-span-2 text-xs text-[#4B5B54] space-y-1">
+                      <span>Status Note</span>
+                      <input
+                        disabled={busy}
+                        value={draftLive.statusNote}
+                        onChange={(e) =>
+                          setDraftLive({ ...draftLive, statusNote: e.target.value })
+                        }
+                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await saveLiveScore(draftLive);
+                          showNotice('ok', 'Live scoreboard saved.');
+                        } catch (err) {
+                          showNotice('err', err instanceof Error ? err.message : 'Save failed.');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="px-4 py-2 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-40 cursor-pointer"
+                    >
+                      Save Score Details
+                    </button>
+                    {!confirmResetLive ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmResetLive(true)}
+                        className="px-3.5 py-2 text-xs font-medium border border-[#EFC6C6] bg-white text-[#9E2A2B] rounded-md hover:bg-[#FDF2F2] cursor-pointer"
+                      >
+                        Delete Live Score
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              await removeLiveScore(draftLive.id || 'current');
+                              setConfirmResetLive(false);
+                              showNotice('ok', 'Live scoreboard deleted.');
+                            } catch (err) {
+                              showNotice('err', err instanceof Error ? err.message : 'Delete failed.');
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                          className="px-3 py-2 text-xs font-medium bg-[#9E2A2B] text-white rounded-md cursor-pointer"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmResetLive(false)}
+                          className="px-3 py-2 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           )}
 

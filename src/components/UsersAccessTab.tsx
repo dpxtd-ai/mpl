@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Trash2, UserPlus } from 'lucide-react';
+import { Check, Pencil, Trash2, UserPlus, X } from 'lucide-react';
 import {
   addGoogleUserAccess,
   removeStaffUserAccess,
@@ -35,6 +35,8 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
     canSchedule: false,
     canScorer: false,
   });
+  const [editingEmail, setEditingEmail] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
 
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,10 +93,33 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
     }
   };
 
+  const handleSaveName = async (target: AppUser) => {
+    const clean = editingName.trim();
+    if (!clean) {
+      showNotice('err', 'Name cannot be empty.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await updateStaffPermissions(target, { displayName: clean });
+      setEditingEmail(null);
+      setEditingName('');
+      showNotice('ok', `Updated name for ${target.email}.`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Failed to update name.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeleteUser = async (target: AppUser) => {
     setBusy(true);
     try {
       await removeStaffUserAccess(target.email);
+      if (editingEmail === target.email) {
+        setEditingEmail(null);
+        setEditingName('');
+      }
       showNotice('ok', `Removed access for "${target.email}".`);
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Could not remove user.');
@@ -132,7 +157,12 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
         </div>
 
         <div className="space-y-2">
-          <p className="text-xs text-[#4B5B54] font-medium">Allowed menu options</p>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-xs text-[#4B5B54] font-medium">Allowed menu options</p>
+            <p className="text-[11px] text-[#64756D]">
+              Granted users can create data only. Edit &amp; delete are reserved for Admin.
+            </p>
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {PERM_OPTIONS.map((opt) => (
               <label
@@ -180,10 +210,43 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
             {users.map((u) => (
               <li key={u.email} className="py-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#141E1A] truncate">
-                      {u.displayName}
-                    </p>
+                  <div className="min-w-0 flex-1">
+                    {editingEmail === u.email ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          value={editingName}
+                          disabled={busy}
+                          maxLength={80}
+                          onChange={(e) => setEditingName(e.target.value)}
+                          className="flex-1 min-w-0 px-2.5 py-1 text-sm border border-[#DCE3DE] rounded-md bg-white text-[#141E1A]"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleSaveName(u)}
+                          aria-label="Save name"
+                          className="p-1 text-[#124E36] hover:bg-[#EEF6F2] rounded-md cursor-pointer"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingEmail(null);
+                            setEditingName('');
+                          }}
+                          aria-label="Cancel edit"
+                          className="p-1 text-[#4B5B54] hover:bg-[#EDF1EE] rounded-md cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-sm font-semibold text-[#141E1A] truncate">
+                        {u.displayName}
+                      </p>
+                    )}
                     <p className="font-mono text-xs text-[#4B5B54] truncate">{u.email}</p>
                     <p className="text-[11px] text-[#4B5B54]">
                       Status:{' '}
@@ -193,6 +256,20 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {editingEmail !== u.email && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingEmail(u.email);
+                          setEditingName(u.displayName);
+                        }}
+                        aria-label={`Edit ${u.email}`}
+                        className="p-1.5 text-[#4B5B54] hover:text-[#124E36] cursor-pointer"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy}
