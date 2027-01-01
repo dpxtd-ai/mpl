@@ -27,46 +27,7 @@ export const DEFAULT_TEAM_PROFILE: TeamProfile = {
 };
 
 export const DEFAULT_TEAMS: Team[] = [
-  {
-    id: 'team-challengers11',
-    name: 'Challengers11',
-    shortCode: 'CH11',
-    ownerName: 'Team Owner',
-    totalPoints: 10000,
-    remainingPoints: 10000,
-    playersCount: 0,
-    isPublic: true,
-  },
-  {
-    id: 'team-gaodevi11',
-    name: 'Gaodevi11',
-    shortCode: 'GD11',
-    ownerName: 'Team Owner',
-    totalPoints: 10000,
-    remainingPoints: 10000,
-    playersCount: 0,
-    isPublic: true,
-  },
-  {
-    id: 'team-royal-strikers',
-    name: 'Royal Strikers',
-    shortCode: 'RST',
-    ownerName: 'Team Owner',
-    totalPoints: 10000,
-    remainingPoints: 10000,
-    playersCount: 0,
-    isPublic: true,
-  },
-  {
-    id: 'team-mavericks-xi',
-    name: 'Mavericks XI',
-    shortCode: 'MVX',
-    ownerName: 'Team Owner',
-    totalPoints: 10000,
-    remainingPoints: 10000,
-    playersCount: 0,
-    isPublic: true,
-  },
+   
 ];
 
 // Clean start: no dummy players or dummy fixtures.
