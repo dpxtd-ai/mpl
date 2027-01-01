@@ -20,6 +20,8 @@ import {
   DEFAULT_TEAMS,
 } from './data/seedData';
 import {
+  subscribeAuctionArchives,
+  subscribeHomeSlides,
   subscribeLiveScore,
   subscribeMatches,
   subscribePlayers,
@@ -28,7 +30,16 @@ import {
 } from './lib/cricketService';
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, testConnection } from './lib/firebase';
 import { subscribeAllAppUsers, subscribeOwnAppUser } from './lib/userAccessService';
-import type { AppUser, LiveScore, MatchFixture, Player, Team, TeamProfile } from './types/cricket';
+import type {
+  AppUser,
+  AuctionArchive,
+  HomeSlide,
+  LiveScore,
+  MatchFixture,
+  Player,
+  Team,
+  TeamProfile,
+} from './types/cricket';
 
 const VALID_VIEWS: AppView[] = ['home', 'teams', 'players', 'schedule', 'live'];
 
@@ -44,6 +55,8 @@ function CricketApp() {
   const [appUser, setAppUser] = useState<AppUser | null>(null);
   const [appUsers, setAppUsers] = useState<AppUser[]>([]);
   const [profile, setProfile] = useState<TeamProfile>(DEFAULT_TEAM_PROFILE);
+  const [homeSlides, setHomeSlides] = useState<HomeSlide[]>([]);
+  const [auctionArchives, setAuctionArchives] = useState<AuctionArchive[]>([]);
   const [teams, setTeams] = useState<Team[]>(DEFAULT_TEAMS);
   const [players, setPlayers] = useState<Player[]>(DEFAULT_PLAYERS);
   const [matches, setMatches] = useState<MatchFixture[]>(DEFAULT_MATCHES);
@@ -91,6 +104,10 @@ function CricketApp() {
       }
     });
 
+    const unsubSlides = subscribeHomeSlides((list) => {
+      setHomeSlides(list);
+    });
+
     const onHashChange = () => {
       setActiveView(viewFromHash());
     };
@@ -103,6 +120,7 @@ function CricketApp() {
       unsubPlayers();
       unsubMatches();
       unsubLive();
+      unsubSlides();
       window.removeEventListener('hashchange', onHashChange);
     };
   }, []);
@@ -111,6 +129,7 @@ function CricketApp() {
     if (!user) {
       setAppUser(null);
       setAppUsers([]);
+      setAuctionArchives([]);
       return;
     }
 
@@ -120,11 +139,21 @@ function CricketApp() {
     if (isAdmin) {
       setAppUser(null);
       const unsubAll = subscribeAllAppUsers(setAppUsers);
-      return () => unsubAll();
+      const unsubArchives = subscribeAuctionArchives(setAuctionArchives);
+      return () => {
+        unsubAll();
+        unsubArchives();
+      };
     }
 
     setAppUsers([]);
-    const unsubOwn = subscribeOwnAppUser(user.uid, setAppUser);
+    setAuctionArchives([]);
+    if (!user.email || !user.emailVerified) {
+      setAppUser(null);
+      return;
+    }
+
+    const unsubOwn = subscribeOwnAppUser(user.email, setAppUser);
     return () => unsubOwn();
   }, [user]);
 
@@ -165,7 +194,7 @@ function CricketApp() {
       <LiveTicker live={liveScore} matches={matches} teams={teams} />
 
       <main className="flex-1 w-full">
-        {activeView === 'home' && <TeamHero profile={profile} />}
+        {activeView === 'home' && <TeamHero profile={profile} slides={homeSlides} />}
         {activeView === 'teams' && (
           <TeamsSection
             teams={teams}
@@ -212,6 +241,9 @@ function CricketApp() {
         user={user}
         appUser={appUser}
         appUsers={appUsers}
+        profile={profile}
+        homeSlides={homeSlides}
+        auctionArchives={auctionArchives}
         teams={teams}
         live={liveScore}
         players={players}

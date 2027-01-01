@@ -19,6 +19,9 @@ import {
 } from '../data/seedData';
 import {
   FIELD_LIMITS,
+  type ArchivedPlayerMapping,
+  type AuctionArchive,
+  type HomeSlide,
   type LiveScore,
   type MatchFixture,
   type Player,
@@ -123,6 +126,59 @@ export async function compressPlayerPhoto(file: File): Promise<string> {
         }
         if (dataUrl.length > FIELD_LIMITS.PHOTO_URL_MAX) {
           reject(new Error('Image is still too large after compression. Try a smaller photo.'));
+          return;
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Compress an uploaded home page banner slide photo to a wide 16:10 JPEG data URL
+ * so it stays crisp and fits comfortably within Firestore document size limits.
+ */
+export async function compressSlidePhoto(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a valid image file (JPG, PNG, or WebP).');
+  }
+
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image data.'));
+      img.onload = () => {
+        const width = 640;
+        const height = 400;
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Image processing is not supported in this browser.'));
+          return;
+        }
+        const scale = Math.max(width / img.width, height / img.height);
+        const drawW = img.width * scale;
+        const drawH = img.height * scale;
+        const dx = (width - drawW) / 2;
+        const dy = (height - drawH) / 2;
+        ctx.fillStyle = '#0D261C';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, dx, dy, drawW, drawH);
+
+        let quality = 0.78;
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        while (dataUrl.length > 58000 && quality > 0.3) {
+          quality -= 0.08;
+          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+        if (dataUrl.length > FIELD_LIMITS.PHOTO_URL_MAX) {
+          reject(new Error('Image is still too large after compression. Try a smaller photo or use an HTTPS image URL.'));
           return;
         }
         resolve(dataUrl);
@@ -402,6 +458,42 @@ export function subscribeLiveScore(
           : [],
         isPublic: Boolean(raw.isPublic ?? true),
       });
+    },
+    (error) => {
+      if (onError) onError(error);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch {
+        // Logged
+      }
+    }
+  );
+}
+
+export function subscribeHomeSlides(
+  onData: (slides: HomeSlide[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const path = 'homeSlides';
+  const q = query(collection(db, path), where('isPublic', '==', true), limit(20));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: HomeSlide[] = snap.docs
+        .map((d) => {
+          const raw = d.data();
+          return {
+            id: d.id,
+            title: String(raw.title ?? ''),
+            subtitle: String(raw.subtitle ?? ''),
+            imageUrl: String(raw.imageUrl ?? ''),
+            sortOrder: Number(raw.sortOrder ?? 99),
+            isPublic: Boolean(raw.isPublic ?? true),
+          };
+        })
+        .filter((s) => s.imageUrl.length > 0)
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      onData(list);
     },
     (error) => {
       if (onError) onError(error);
@@ -830,6 +922,239 @@ export async function activateMatchLive(fixture: MatchFixture): Promise<void> {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `live-activate/${fixture.id}`);
+  }
+}
+
+function buildHomeSlidePayload(slide: Omit<HomeSlide, 'id'>, uid: string) {
+  return {
+    title: clip(slide.title, FIELD_LIMITS.SLIDE_TITLE_MAX),
+    subtitle: clip(slide.subtitle, FIELD_LIMITS.SLIDE_SUBTITLE_MAX),
+    imageUrl: clip(slide.imageUrl, FIELD_LIMITS.PHOTO_URL_MAX),
+    sortOrder: clamp(Math.round(slide.sortOrder), 0, 1000),
+    isPublic: true,
+    updatedBy: uid,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function saveHomeSlide(slide: HomeSlide): Promise<void> {
+  const uid = requireUid();
+  const docId = sanitizeId(slide.id || `slide-${Date.now()}`);
+  if (!slide.imageUrl.trim()) {
+    throw new Error('Please upload a slide image or provide an image URL.');
+  }
+  try {
+    await setDoc(doc(db, 'homeSlides', docId), buildHomeSlidePayload(slide, uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `homeSlides/${docId}`);
+  }
+}
+
+export async function removeHomeSlide(slideId: string): Promise<void> {
+  requireUid();
+  const docId = sanitizeId(slideId);
+  try {
+    await deleteDoc(doc(db, 'homeSlides', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `homeSlides/${docId}`);
+  }
+}
+
+export function subscribeAuctionArchives(
+  onData: (archives: AuctionArchive[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const path = 'auctionArchives';
+  const q = query(collection(db, path), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: AuctionArchive[] = snap.docs
+        .map((d) => {
+          const raw = d.data();
+          const mappings: ArchivedPlayerMapping[] = Array.isArray(raw.mappings)
+            ? raw.mappings.map((m) => {
+                const entry = (m ?? {}) as Record<string, unknown>;
+                return {
+                  playerId: String(entry.playerId ?? ''),
+                  name: String(entry.name ?? ''),
+                  jerseyNumber: Number(entry.jerseyNumber ?? 0),
+                  role:
+                    entry.role === 'bowler' ||
+                    entry.role === 'all-rounder' ||
+                    entry.role === 'wicketkeeper'
+                      ? entry.role
+                      : 'batter',
+                  teamId: String(entry.teamId ?? ''),
+                  teamName: String(entry.teamName ?? ''),
+                  soldPoints: Number(entry.soldPoints ?? 0),
+                };
+              })
+            : [];
+          return {
+            id: d.id,
+            leagueName: String(raw.leagueName ?? 'Mothawada Premier League'),
+            archivedAtIso: String(raw.archivedAtIso ?? ''),
+            archivedAtLabel: String(raw.archivedAtLabel ?? ''),
+            mappedPlayersCount: Number(raw.mappedPlayersCount ?? mappings.length),
+            totalSpentPoints: Number(raw.totalSpentPoints ?? 0),
+            mappings,
+          };
+        })
+        .sort((a, b) => b.archivedAtIso.localeCompare(a.archivedAtIso));
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch {
+        // Logged
+      }
+    }
+  );
+}
+
+/**
+ * Replaces ALL active auction players with newly uploaded Excel players:
+ * 1) Archives any currently mapped/sold players with league name & date/time stamp.
+ * 2) Deletes all previous active players.
+ * 3) Resets all teams' remainingPoints to totalPoints (fresh auction purse).
+ * 4) Writes all newly uploaded players as 'unsold'.
+ */
+export async function replacePlayersWithFreshExcel(
+  newPlayers: Player[],
+  existingTeams: Team[],
+  leagueNameRaw: string
+): Promise<{ archivedCount: number; deletedCount: number; insertedCount: number }> {
+  const uid = requireUid();
+  if (newPlayers.length === 0) {
+    throw new Error('No players provided to upload.');
+  }
+
+  try {
+    const existingSnap = await getDocs(query(collection(db, 'players'), limit(500)));
+    const mapped: ArchivedPlayerMapping[] = [];
+
+    existingSnap.forEach((docSnap) => {
+      const raw = docSnap.data();
+      if (raw.auctionStatus === 'sold' && String(raw.teamId ?? '').trim().length > 0) {
+        mapped.push({
+          playerId: docSnap.id,
+          name: clip(String(raw.name ?? ''), FIELD_LIMITS.NAME_MAX),
+          jerseyNumber: clamp(Math.round(Number(raw.jerseyNumber ?? 0)), 0, 99),
+          role:
+            raw.role === 'bowler' ||
+            raw.role === 'all-rounder' ||
+            raw.role === 'wicketkeeper'
+              ? raw.role
+              : 'batter',
+          teamId: clip(String(raw.teamId ?? ''), 128),
+          teamName: clip(String(raw.teamName ?? ''), FIELD_LIMITS.NAME_MAX),
+          soldPoints: clamp(Math.round(Number(raw.soldPoints ?? 0)), 0, 10000000),
+        });
+      }
+    });
+
+    const now = new Date();
+    const archivedAtIso = now.toISOString();
+    const archivedAtLabel = now.toLocaleString(undefined, {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const leagueName = clip(leagueNameRaw || DEFAULT_TEAM_PROFILE.name, 100);
+
+    // Collect operations in safe chunks (< 400 ops per Firestore batch)
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    if (mapped.length > 0) {
+      const limitedMappings = mapped.slice(0, 200);
+      const totalSpentPoints = limitedMappings.reduce((sum, p) => sum + p.soldPoints, 0);
+      const archiveId = sanitizeId(`arch-${now.getTime()}`);
+      ops.push((batch) => {
+        batch.set(doc(db, 'auctionArchives', archiveId), {
+          leagueName,
+          archivedAtIso,
+          archivedAtLabel: clip(archivedAtLabel, 80),
+          mappedPlayersCount: limitedMappings.length,
+          totalSpentPoints: clamp(totalSpentPoints, 0, 100000000),
+          mappings: limitedMappings,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+        });
+      });
+    }
+
+    existingSnap.forEach((docSnap) => {
+      ops.push((batch) => {
+        batch.delete(docSnap.ref);
+      });
+    });
+
+    for (const team of existingTeams) {
+      ops.push((batch) => {
+        batch.set(
+          doc(db, 'teams', team.id),
+          buildTeamPayload(
+            {
+              ...team,
+              remainingPoints: team.totalPoints,
+              playersCount: 0,
+            },
+            uid
+          )
+        );
+      });
+    }
+
+    for (const player of newPlayers) {
+      const docId = sanitizeId(player.id || `xl-${player.name}-${now.getTime()}`);
+      ops.push((batch) => {
+        batch.set(
+          doc(db, 'players', docId),
+          buildPlayerPayload(
+            {
+              ...player,
+              auctionStatus: 'unsold',
+              soldPoints: 0,
+              teamId: '',
+              teamName: '',
+            },
+            uid
+          )
+        );
+      });
+    }
+
+    const CHUNK = 380;
+    for (let i = 0; i < ops.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      for (const op of ops.slice(i, i + CHUNK)) {
+        op(batch);
+      }
+      await batch.commit();
+    }
+
+    return {
+      archivedCount: mapped.length,
+      deletedCount: existingSnap.size,
+      insertedCount: newPlayers.length,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'players/excel-replace');
+  }
+}
+
+export async function removeAuctionArchive(archiveId: string): Promise<void> {
+  requireUid();
+  const docId = sanitizeId(archiveId);
+  try {
+    await deleteDoc(doc(db, 'auctionArchives', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `auctionArchives/${docId}`);
   }
 }
 

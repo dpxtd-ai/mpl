@@ -68,11 +68,40 @@
   animation-play-state: paused;
 }
 
+@keyframes slideKenBurns {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.07);
+  }
+}
+
+.slide-ken-burns {
+  animation: slideKenBurns 5.5s ease-out forwards;
+}
+
+@keyframes slideProgress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.slide-progress-fill {
+  transform-origin: left center;
+  animation: slideProgress 4.5s linear forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  .ticker-track {
+  .ticker-track,
+  .slide-ken-burns,
+  .slide-progress-fill {
     animation: none;
   }
 }

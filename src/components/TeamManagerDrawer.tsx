@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { signInWithEmailAndPassword, signInWithPopup, type User } from 'firebase/auth';
+import { signInWithPopup, type User } from 'firebase/auth';
 import {
   ArrowLeftRight,
   Gavel,
@@ -25,10 +25,14 @@ import {
   savePlayer,
   saveTeam,
 } from '../lib/cricketService';
-import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider, usernameToEmail } from '../lib/firebase';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../lib/firebase';
+import { ExcelImportHistoryTab } from './ExcelImportHistoryTab';
+import { HomePageManagerTab } from './HomePageManagerTab';
 import { UsersAccessTab } from './UsersAccessTab';
 import type {
   AppUser,
+  AuctionArchive,
+  HomeSlide,
   LiveMatchStatus,
   LiveScore,
   MatchFixture,
@@ -37,9 +41,18 @@ import type {
   Player,
   PlayerRole,
   Team,
+  TeamProfile,
 } from '../types/cricket';
 
-export type ManagerTab = 'teams' | 'register' | 'auction' | 'schedule' | 'scorer' | 'users';
+export type ManagerTab =
+  | 'teams'
+  | 'register'
+  | 'auction'
+  | 'schedule'
+  | 'scorer'
+  | 'import'
+  | 'home'
+  | 'users';
 
 interface TeamManagerDrawerProps {
   open: boolean;
@@ -48,6 +61,9 @@ interface TeamManagerDrawerProps {
   user: User | null;
   appUser: AppUser | null;
   appUsers: AppUser[];
+  profile: TeamProfile;
+  homeSlides: HomeSlide[];
+  auctionArchives: AuctionArchive[];
   teams: Team[];
   live: LiveScore;
   players: Player[];
@@ -62,6 +78,9 @@ export function TeamManagerDrawer({
   user,
   appUser,
   appUsers,
+  profile,
+  homeSlides,
+  auctionArchives,
   teams,
   live,
   players,
@@ -71,8 +90,6 @@ export function TeamManagerDrawer({
   const [tab, setTab] = useState<ManagerTab>(initialTab);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [staffUsername, setStaffUsername] = useState('');
-  const [staffPassword, setStaffPassword] = useState('');
 
   // Team creation state
   const [newTeamName, setNewTeamName] = useState('');
@@ -171,6 +188,8 @@ export function TeamManagerDrawer({
         { id: 'auction', label: 'Auction' },
         { id: 'schedule', label: 'Schedule' },
         { id: 'scorer', label: 'Live Scorer' },
+        { id: 'import', label: 'Excel & History' },
+        { id: 'home', label: 'Home Page' },
         { id: 'users', label: 'Users & Access' },
       ]
     : isActiveStaff && hasAnyStaffPerm
@@ -216,40 +235,6 @@ export function TeamManagerDrawer({
         showNotice('err', 'Sign-in popup was closed before completing login.');
       } else {
         showNotice('err', err instanceof Error ? err.message : 'Sign-in was canceled.');
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleStaffSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!staffUsername.trim() || !staffPassword) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const email = usernameToEmail(staffUsername);
-      await signInWithEmailAndPassword(auth, email, staffPassword);
-      setStaffPassword('');
-    } catch (err) {
-      const code =
-        err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
-      if (code === 'auth/operation-not-allowed') {
-        showNotice(
-          'err',
-          'Username/password sign-in is not enabled yet. Enable Email/Password in Firebase Console → Authentication → Sign-in method.'
-        );
-      } else if (
-        code === 'auth/invalid-credential' ||
-        code === 'auth/user-not-found' ||
-        code === 'auth/wrong-password'
-      ) {
-        showNotice('err', 'Invalid username or password.');
-      } else if (code === 'auth/unauthorized-domain') {
-        const host = window.location.hostname || 'this domain';
-        showNotice('err', `Add "${host}" to Firebase Authorized domains to enable sign-in.`);
-      } else {
-        showNotice('err', err instanceof Error ? err.message : 'Login failed.');
       }
     } finally {
       setBusy(false);
@@ -610,60 +595,25 @@ export function TeamManagerDrawer({
 
       {!user ? (
         <div className="flex-1 min-h-0 overflow-y-auto scroll-pane w-full bg-[#F6F8F6]">
-          <div className="max-w-md w-full mx-auto px-4 sm:px-6 py-12 sm:py-20">
-            <div className="bg-white border border-[#DCE3DE] rounded-xl p-6 sm:p-8 space-y-6">
-              <div className="space-y-1">
-                <h3 className="font-display text-2xl font-bold tracking-tight text-[#141E1A]">
+          <div className="max-w-md w-full mx-auto px-4 sm:px-6 py-16 sm:py-24">
+            <div className="bg-white border border-[#DCE3DE] rounded-xl p-6 sm:p-8 space-y-5 text-center">
+              <div className="space-y-1.5">
+                <h3 className="font-display text-3xl font-bold tracking-tight text-[#141E1A]">
                   Sign In
                 </h3>
                 <p className="text-xs text-[#4B5B54]">
-                  Choose Admin Google login or Staff username and password.
+                  Sign in with your authorized Google account to manage assigned menus.
                 </p>
               </div>
 
-              <div className="space-y-2.5">
-                <p className="text-xs font-medium text-[#141E1A]">Admin</p>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleSignIn}
-                  className="w-full py-2.5 px-4 text-sm font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Admin Google Sign-In
-                </button>
-              </div>
-
-              <div className="border-t border-[#EDF1EE] pt-5 space-y-3">
-                <p className="text-xs font-medium text-[#141E1A]">Staff</p>
-                <form onSubmit={handleStaffSignIn} className="space-y-3">
-                  <input
-                    required
-                    disabled={busy}
-                    autoComplete="username"
-                    value={staffUsername}
-                    onChange={(e) => setStaffUsername(e.target.value)}
-                    placeholder="Staff username"
-                    className="w-full px-3 py-2.5 text-sm font-mono bg-white border border-[#DCE3DE] rounded-md text-[#141E1A] focus:outline-none focus:border-[#124E36]"
-                  />
-                  <input
-                    required
-                    disabled={busy}
-                    type="password"
-                    autoComplete="current-password"
-                    value={staffPassword}
-                    onChange={(e) => setStaffPassword(e.target.value)}
-                    placeholder="Password"
-                    className="w-full px-3 py-2.5 text-sm bg-white border border-[#DCE3DE] rounded-md text-[#141E1A] focus:outline-none focus:border-[#124E36]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="w-full py-2.5 px-4 text-sm font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    Staff Login
-                  </button>
-                </form>
-              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleSignIn}
+                className="w-full py-2.5 px-4 text-sm font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Sign in with Google
+              </button>
             </div>
           </div>
         </div>
@@ -675,7 +625,8 @@ export function TeamManagerDrawer({
                 No menu access assigned
               </p>
               <p className="text-xs text-[#4B5B54]">
-                Contact the league admin to assign menu permissions to your account.
+                Contact the league admin to authorize{' '}
+                <strong className="font-mono text-[#141E1A]">{user.email}</strong> under Users &amp; Access.
               </p>
             </div>
           </div>
@@ -1461,7 +1412,31 @@ export function TeamManagerDrawer({
             </div>
           )}
 
-          {/* 6. USERS & ACCESS (Admin only) */}
+          {/* 6. EXCEL PLAYER IMPORT & ARCHIVE HISTORY (Admin only) */}
+          {tab === 'import' && isAdmin && (
+            <ExcelImportHistoryTab
+              defaultLeagueName={profile.name}
+              teams={teams}
+              existingPlayers={players}
+              archives={auctionArchives}
+              busy={busy}
+              setBusy={setBusy}
+              showNotice={showNotice}
+            />
+          )}
+
+          {/* 7. HOME PAGE SLIDESHOW (Admin only) */}
+          {tab === 'home' && isAdmin && (
+            <HomePageManagerTab
+              profile={profile}
+              slides={homeSlides}
+              busy={busy}
+              setBusy={setBusy}
+              showNotice={showNotice}
+            />
+          )}
+
+          {/* 7. USERS & ACCESS (Admin only) */}
           {tab === 'users' && isAdmin && (
             <UsersAccessTab
               users={appUsers}

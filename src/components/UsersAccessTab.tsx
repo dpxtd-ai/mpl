@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Trash2, UserPlus } from 'lucide-react';
 import {
-  createStaffUser,
+  addGoogleUserAccess,
   removeStaffUserAccess,
   updateStaffPermissions,
 } from '../lib/userAccessService';
@@ -27,8 +27,7 @@ const PERM_OPTIONS: Array<{
 
 export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccessTabProps) {
   const [displayName, setDisplayName] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('');
   const [perms, setPerms] = useState({
     canTeams: false,
     canRegister: true,
@@ -37,7 +36,7 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
     canScorer: false,
   });
 
-  const handleCreateUser = async (e: React.FormEvent) => {
+  const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (
       !perms.canTeams &&
@@ -52,15 +51,13 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
 
     setBusy(true);
     try {
-      const created = await createStaffUser({
+      const created = await addGoogleUserAccess({
         displayName,
-        username,
-        password,
+        email,
         ...perms,
       });
       setDisplayName('');
-      setUsername('');
-      setPassword('');
+      setEmail('');
       setPerms({
         canTeams: false,
         canRegister: true,
@@ -70,23 +67,10 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
       });
       showNotice(
         'ok',
-        `Created user "${created.username}". They can now sign in with their username and password.`
+        `Authorized "${created.email}". They can now sign in with Google to access the assigned menus.`
       );
     } catch (err) {
-      const code =
-        err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
-      if (code === 'auth/operation-not-allowed') {
-        showNotice(
-          'err',
-          'Enable "Email/Password" in Firebase Console → Authentication → Sign-in method before creating username/password users.'
-        );
-      } else if (code === 'auth/email-already-in-use') {
-        showNotice('err', 'That username is already registered. Choose a different username.');
-      } else if (code === 'auth/weak-password') {
-        showNotice('err', 'Password must be at least 6 characters.');
-      } else {
-        showNotice('err', err instanceof Error ? err.message : 'Could not create user.');
-      }
+      showNotice('err', err instanceof Error ? err.message : 'Could not authorize user email.');
     } finally {
       setBusy(false);
     }
@@ -99,7 +83,7 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
     setBusy(true);
     try {
       await updateStaffPermissions(target, { [key]: !target[key] });
-      showNotice('ok', `Updated access for ${target.username}.`);
+      showNotice('ok', `Updated access for ${target.email}.`);
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Failed to update access.');
     } finally {
@@ -110,8 +94,8 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
   const handleDeleteUser = async (target: AppUser) => {
     setBusy(true);
     try {
-      await removeStaffUserAccess(target.uid);
-      showNotice('ok', `Revoked all access for "${target.username}".`);
+      await removeStaffUserAccess(target.email);
+      showNotice('ok', `Removed access for "${target.email}".`);
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Could not remove user.');
     } finally {
@@ -121,10 +105,12 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
 
   return (
     <div className="space-y-6">
-      <form onSubmit={handleCreateUser} className="space-y-4 pb-6 border-b border-[#DCE3DE]">
-        <p className="text-xs font-semibold text-[#141E1A]">Register new user &amp; assign menu access</p>
+      <form onSubmit={handleAddUser} className="space-y-4 pb-6 border-b border-[#DCE3DE]">
+        <p className="text-xs font-semibold text-[#141E1A]">
+          Authorize Google user email &amp; assign menu access
+        </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <input
             required
             disabled={busy}
@@ -136,24 +122,12 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
           <input
             required
             disabled={busy}
+            type="email"
             autoComplete="off"
-            value={username}
-            onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, ''))}
-            placeholder="Username (e.g. scorer1)"
-            minLength={3}
-            maxLength={32}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Google email (e.g. name@gmail.com)"
             className="px-3 py-2 text-sm font-mono border border-[#DCE3DE] rounded-md text-[#141E1A]"
-          />
-          <input
-            required
-            disabled={busy}
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password (min 6 chars)"
-            minLength={6}
-            className="px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
           />
         </div>
 
@@ -188,31 +162,29 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer"
         >
           <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-          Create User &amp; Grant Access
+          Add User &amp; Grant Access
         </button>
       </form>
 
       <div className="space-y-3">
         <p className="text-xs font-semibold text-[#141E1A]">
-          Registered staff accounts ({users.length})
+          Authorized Google accounts ({users.length})
         </p>
 
         {users.length === 0 ? (
           <p className="text-xs text-[#4B5B54] py-4 border-t border-[#DCE3DE]">
-            No staff users added yet. Use the form above to grant menu access to scorers or volunteers.
+            No additional Google users authorized yet. Add an email above to grant verified menu access.
           </p>
         ) : (
           <ul className="divide-y divide-[#DCE3DE] border-t border-b border-[#DCE3DE]">
             {users.map((u) => (
-              <li key={u.uid} className="py-3.5 space-y-2.5">
+              <li key={u.email} className="py-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#141E1A] truncate">
-                      {u.displayName}{' '}
-                      <span className="font-mono text-xs font-normal text-[#4B5B54]">
-                        @{u.username}
-                      </span>
+                      {u.displayName}
                     </p>
+                    <p className="font-mono text-xs text-[#4B5B54] truncate">{u.email}</p>
                     <p className="text-[11px] text-[#4B5B54]">
                       Status:{' '}
                       <span className={u.active ? 'text-[#124E36] font-medium' : 'text-[#9E2A2B] font-medium'}>
@@ -233,7 +205,7 @@ export function UsersAccessTab({ users, busy, setBusy, showNotice }: UsersAccess
                       type="button"
                       disabled={busy}
                       onClick={() => void handleDeleteUser(u)}
-                      aria-label={`Remove ${u.username}`}
+                      aria-label={`Remove ${u.email}`}
                       className="p-1.5 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />

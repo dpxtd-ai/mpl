@@ -136,10 +136,8 @@ export interface LiveScore {
 }
 
 export interface AppUser {
-  uid: string;
-  username: string;
-  displayName: string;
   email: string;
+  displayName: string;
   role: 'staff';
   canTeams: boolean;
   canRegister: boolean;
@@ -148,6 +146,35 @@ export interface AppUser {
   canScorer: boolean;
   active: boolean;
   createdBy: string;
+}
+
+export interface HomeSlide {
+  id: string;
+  title: string;
+  subtitle: string;
+  imageUrl: string;
+  sortOrder: number;
+  isPublic: boolean;
+}
+
+export interface ArchivedPlayerMapping {
+  playerId: string;
+  name: string;
+  jerseyNumber: number;
+  role: PlayerRole;
+  teamId: string;
+  teamName: string;
+  soldPoints: number;
+}
+
+export interface AuctionArchive {
+  id: string;
+  leagueName: string;
+  archivedAtIso: string;
+  archivedAtLabel: string;
+  mappedPlayersCount: number;
+  totalSpentPoints: number;
+  mappings: ArchivedPlayerMapping[];
 }
 
 export const FIELD_LIMITS = {
@@ -159,6 +186,8 @@ export const FIELD_LIMITS = {
   QUOTE_MAX: 400,
   RESULT_MAX: 200,
   COMMENTARY_MAX: 240,
+  SLIDE_TITLE_MAX: 80,
+  SLIDE_SUBTITLE_MAX: 140,
   PHOTO_URL_MAX: 65000,
   RECENT_BALLS_MAX: 12,
   COMMENTARY_LOG_MAX: 12,

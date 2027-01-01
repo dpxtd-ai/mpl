@@ -1,5 +1,3 @@
-import { deleteApp } from 'firebase/app';
-import { createUserWithEmailAndPassword, signOut, updateProfile } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -12,21 +10,13 @@ import {
   updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
-import {
-  auth,
-  db,
-  getStaffCreatorAuth,
-  handleFirestoreError,
-  OperationType,
-  usernameToEmail,
-} from './firebase';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, db, handleFirestoreError, OperationType } from './firebase';
 import type { AppUser } from '../types/cricket';
 
-const USERNAME_PATTERN = /^[a-z0-9_.-]{3,32}$/;
+const EMAIL_PATTERN = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 
-export interface CreateStaffInput {
-  username: string;
-  password: string;
+export interface CreateGoogleUserInput {
+  email: string;
   displayName: string;
   canTeams: boolean;
   canRegister: boolean;
@@ -35,26 +25,25 @@ export interface CreateStaffInput {
   canScorer: boolean;
 }
 
-export function normalizeUsername(raw: string): string {
+export function normalizeEmail(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
-export function validateUsername(raw: string): string {
-  const clean = normalizeUsername(raw);
-  if (!USERNAME_PATTERN.test(clean)) {
-    throw new Error(
-      'Username must be 3–32 characters using lowercase letters, numbers, dots, underscores, or hyphens.'
-    );
+export function validateEmail(raw: string): string {
+  const clean = normalizeEmail(raw);
+  if (clean.length < 5 || clean.length > 120 || !EMAIL_PATTERN.test(clean)) {
+    throw new Error('Enter a valid Google email address (e.g. name@gmail.com).');
+  }
+  if (clean === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    throw new Error('The primary admin account already has full access to all menus.');
   }
   return clean;
 }
 
-function mapAppUser(uid: string, raw: Record<string, unknown>): AppUser {
+function mapAppUser(id: string, raw: Record<string, unknown>): AppUser {
   return {
-    uid,
-    username: String(raw.username ?? ''),
-    displayName: String(raw.displayName ?? ''),
-    email: String(raw.email ?? ''),
+    email: normalizeEmail(String(raw.email ?? id)),
+    displayName: String(raw.displayName ?? id),
     role: 'staff',
     canTeams: Boolean(raw.canTeams),
     canRegister: Boolean(raw.canRegister),
@@ -67,11 +56,12 @@ function mapAppUser(uid: string, raw: Record<string, unknown>): AppUser {
 }
 
 export function subscribeOwnAppUser(
-  uid: string,
+  email: string,
   onData: (user: AppUser | null) => void
 ): Unsubscribe {
+  const normalized = normalizeEmail(email);
   return onSnapshot(
-    doc(db, 'appUsers', uid),
+    doc(db, 'appUsers', normalized),
     (snap) => {
       if (!snap.exists()) {
         onData(null);
@@ -87,13 +77,13 @@ export function subscribeOwnAppUser(
 }
 
 export function subscribeAllAppUsers(onData: (users: AppUser[]) => void): Unsubscribe {
-  const q = query(collection(db, 'appUsers'), limit(50));
+  const q = query(collection(db, 'appUsers'), limit(100));
   return onSnapshot(
     q,
     (snap) => {
       const list = snap.docs
         .map((d) => mapAppUser(d.id, d.data()))
-        .sort((a, b) => a.username.localeCompare(b.username));
+        .sort((a, b) => a.email.localeCompare(b.email));
       onData(list);
     },
     (err) => {
@@ -103,66 +93,48 @@ export function subscribeAllAppUsers(onData: (users: AppUser[]) => void): Unsubs
   );
 }
 
-export async function createStaffUser(input: CreateStaffInput): Promise<AppUser> {
+export async function addGoogleUserAccess(input: CreateGoogleUserInput): Promise<AppUser> {
   const adminUid = auth.currentUser?.uid;
   if (!adminUid) {
-    throw new Error('Admin must be signed in to create staff users.');
+    throw new Error('Admin must be signed in with Google to add users.');
   }
 
-  const username = validateUsername(input.username);
-  const displayName = input.displayName.trim().slice(0, 80) || username;
-  if (input.password.length < 6) {
-    throw new Error('Password must be at least 6 characters.');
-  }
+  const email = validateEmail(input.email);
+  const displayName = input.displayName.trim().slice(0, 80) || email.split('@')[0] || email;
 
-  const email = usernameToEmail(username);
-  const { secondaryApp, secondaryAuth } = getStaffCreatorAuth();
+  const payload = {
+    email,
+    displayName,
+    role: 'staff' as const,
+    canTeams: Boolean(input.canTeams),
+    canRegister: Boolean(input.canRegister),
+    canAuction: Boolean(input.canAuction),
+    canSchedule: Boolean(input.canSchedule),
+    canScorer: Boolean(input.canScorer),
+    active: true,
+    createdBy: adminUid,
+    updatedBy: adminUid,
+    updatedAt: serverTimestamp(),
+  };
 
   try {
-    const credential = await createUserWithEmailAndPassword(secondaryAuth, email, input.password);
-    await updateProfile(credential.user, { displayName });
-    const newUid = credential.user.uid;
-    await signOut(secondaryAuth);
-
-    const payload = {
-      username,
-      displayName,
-      email,
-      role: 'staff' as const,
-      canTeams: Boolean(input.canTeams),
-      canRegister: Boolean(input.canRegister),
-      canAuction: Boolean(input.canAuction),
-      canSchedule: Boolean(input.canSchedule),
-      canScorer: Boolean(input.canScorer),
-      active: true,
-      createdBy: adminUid,
-      updatedBy: adminUid,
-      updatedAt: serverTimestamp(),
-    };
-
-    try {
-      await setDoc(doc(db, 'appUsers', newUid), payload);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `appUsers/${newUid}`);
-    }
-
-    return {
-      uid: newUid,
-      username,
-      displayName,
-      email,
-      role: 'staff',
-      canTeams: Boolean(input.canTeams),
-      canRegister: Boolean(input.canRegister),
-      canAuction: Boolean(input.canAuction),
-      canSchedule: Boolean(input.canSchedule),
-      canScorer: Boolean(input.canScorer),
-      active: true,
-      createdBy: adminUid,
-    };
-  } finally {
-    await deleteApp(secondaryApp).catch(() => undefined);
+    await setDoc(doc(db, 'appUsers', email), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `appUsers/${email}`);
   }
+
+  return {
+    email,
+    displayName,
+    role: 'staff',
+    canTeams: Boolean(input.canTeams),
+    canRegister: Boolean(input.canRegister),
+    canAuction: Boolean(input.canAuction),
+    canSchedule: Boolean(input.canSchedule),
+    canScorer: Boolean(input.canScorer),
+    active: true,
+    createdBy: adminUid,
+  };
 }
 
 export async function updateStaffPermissions(
@@ -179,9 +151,10 @@ export async function updateStaffPermissions(
     throw new Error('Admin must be signed in to update user permissions.');
   }
 
+  const email = normalizeEmail(target.email);
   try {
-    await updateDoc(doc(db, 'appUsers', target.uid), {
-      displayName: (updates.displayName ?? target.displayName).trim().slice(0, 80) || target.username,
+    await updateDoc(doc(db, 'appUsers', email), {
+      displayName: (updates.displayName ?? target.displayName).trim().slice(0, 80) || email,
       canTeams: updates.canTeams ?? target.canTeams,
       canRegister: updates.canRegister ?? target.canRegister,
       canAuction: updates.canAuction ?? target.canAuction,
@@ -192,14 +165,15 @@ export async function updateStaffPermissions(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `appUsers/${target.uid}`);
+    handleFirestoreError(err, OperationType.UPDATE, `appUsers/${email}`);
   }
 }
 
-export async function removeStaffUserAccess(uid: string): Promise<void> {
+export async function removeStaffUserAccess(email: string): Promise<void> {
+  const normalized = normalizeEmail(email);
   try {
-    await deleteDoc(doc(db, 'appUsers', uid));
+    await deleteDoc(doc(db, 'appUsers', normalized));
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `appUsers/${uid}`);
+    handleFirestoreError(err, OperationType.DELETE, `appUsers/${normalized}`);
   }
 }

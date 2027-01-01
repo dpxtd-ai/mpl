@@ -16,7 +16,7 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: './',
-          name: 'Mothewada Premier League',
+          name: 'Mothawada Premier League',
           short_name: 'MPL',
           description:
             'Overarm and Underarm cricket league app with player auctions, team points, schedules, and live scoring.',
@@ -50,7 +50,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/__/],
+          navigateFallbackDenylist: [/^\/__/, /\.apk$/i],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

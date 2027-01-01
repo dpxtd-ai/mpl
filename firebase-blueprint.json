@@ -306,12 +306,16 @@
     },
     "AppUser": {
       "title": "AppUser",
-      "description": "Staff user account with admin-assigned menu permissions for username/password login.",
+      "description": "Authorized Google user account with admin-assigned menu permissions.",
       "type": "object",
       "properties": {
-        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_.-]+$" },
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
         "role": { "type": "string", "enum": ["staff"] },
         "canTeams": { "type": "boolean" },
         "canRegister": { "type": "boolean" },
@@ -324,9 +328,8 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "username",
-        "displayName",
         "email",
+        "displayName",
         "role",
         "canTeams",
         "canRegister",
@@ -337,6 +340,57 @@
         "createdBy",
         "updatedBy",
         "updatedAt"
+      ]
+    },
+    "HomeSlide": {
+      "title": "HomeSlide",
+      "description": "Public home page hero slideshow banner image managed exclusively by admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 80 },
+        "subtitle": { "type": "string", "maxLength": 140 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 65000 },
+        "sortOrder": { "type": "number" },
+        "isPublic": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "subtitle",
+        "imageUrl",
+        "sortOrder",
+        "isPublic",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AuctionArchive": {
+      "title": "AuctionArchive",
+      "description": "Date and time stamped archive snapshot of previously mapped auction players and teams.",
+      "type": "object",
+      "properties": {
+        "leagueName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "archivedAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "archivedAtLabel": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "mappedPlayersCount": { "type": "number" },
+        "totalSpentPoints": { "type": "number" },
+        "mappings": {
+          "type": "array",
+          "description": "Compact list of sold player-to-team mappings (up to 200 items)."
+        },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "leagueName",
+        "archivedAtIso",
+        "archivedAtLabel",
+        "mappedPlayersCount",
+        "totalSpentPoints",
+        "mappings",
+        "createdBy",
+        "createdAt"
       ]
     }
   },
@@ -365,9 +419,17 @@
       "schema": { "$ref": "#/entities/AdminMember" },
       "description": "Restricted RBAC roster for authorized scorers and admins."
     },
-    "/appUsers/{userId}": {
+    "/appUsers/{userEmail}": {
       "schema": { "$ref": "#/entities/AppUser" },
-      "description": "Restricted staff user accounts and per-menu access permissions."
+      "description": "Restricted Google email allowlist and per-menu access permissions."
+    },
+    "/homeSlides/{slideId}": {
+      "schema": { "$ref": "#/entities/HomeSlide" },
+      "description": "Public home page hero slideshow images managed exclusively by admin."
+    },
+    "/auctionArchives/{archiveId}": {
+      "schema": { "$ref": "#/entities/AuctionArchive" },
+      "description": "Admin-only timestamped archives of previously mapped auction players by team and league."
     }
   }
 }

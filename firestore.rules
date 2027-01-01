@@ -37,13 +37,26 @@ service cloud.firestore {
       );
     }
 
+    function isValidEmailDocId(id) {
+      return id is string
+        && id.size() >= 5
+        && id.size() <= 120
+        && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
     function userAccessDoc() {
-      return get(/databases/$(database)/documents/appUsers/$(request.auth.uid)).data;
+      return get(/databases/$(database)/documents/appUsers/$(authEmailLower())).data;
     }
 
     function isActiveStaff() {
       return isSignedIn()
-        && exists(/databases/$(database)/documents/appUsers/$(request.auth.uid))
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/appUsers/$(authEmailLower()))
         && userAccessDoc().active == true;
     }
 
@@ -308,19 +321,17 @@ service cloud.firestore {
 
     function isValidAppUser(data) {
       return data.keys().hasAll([
-        'username', 'displayName', 'email', 'role',
+        'email', 'displayName', 'role',
         'canTeams', 'canRegister', 'canAuction', 'canSchedule', 'canScorer',
         'active', 'createdBy', 'updatedBy', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'username', 'displayName', 'email', 'role',
+        'email', 'displayName', 'role',
         'canTeams', 'canRegister', 'canAuction', 'canSchedule', 'canScorer',
         'active', 'createdBy', 'updatedBy', 'updatedAt'
       ])
-      && isShortString(data.username, 3, 32)
-      && data.username.matches('^[a-z0-9_.-]+$')
+      && isValidEmailDocId(data.email)
       && isShortString(data.displayName, 1, 80)
-      && isShortString(data.email, 5, 120)
       && data.role == 'staff'
       && data.canTeams is bool
       && data.canRegister is bool
@@ -333,6 +344,51 @@ service cloud.firestore {
       && data.updatedBy == request.auth.uid
       && data.updatedAt is timestamp
       && data.updatedAt == request.time;
+    }
+
+    function isValidHomeSlide(data) {
+      return data.keys().hasAll([
+        'title', 'subtitle', 'imageUrl', 'sortOrder',
+        'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'title', 'subtitle', 'imageUrl', 'sortOrder',
+        'isPublic', 'updatedBy', 'updatedAt'
+      ])
+      && isShortString(data.title, 0, 80)
+      && isShortString(data.subtitle, 0, 140)
+      && isShortString(data.imageUrl, 1, 65000)
+      && isNumberInRange(data.sortOrder, 0, 1000)
+      && data.isPublic is bool
+      && isShortString(data.updatedBy, 1, 128)
+      && data.updatedBy == request.auth.uid
+      && data.updatedAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidAuctionArchive(data) {
+      return data.keys().hasAll([
+        'leagueName', 'archivedAtIso', 'archivedAtLabel',
+        'mappedPlayersCount', 'totalSpentPoints', 'mappings',
+        'createdBy', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'leagueName', 'archivedAtIso', 'archivedAtLabel',
+        'mappedPlayersCount', 'totalSpentPoints', 'mappings',
+        'createdBy', 'createdAt'
+      ])
+      && isShortString(data.leagueName, 1, 100)
+      && isShortString(data.archivedAtIso, 10, 40)
+      && isShortString(data.archivedAtLabel, 4, 80)
+      && isNumberInRange(data.mappedPlayersCount, 0, 500)
+      && isNumberInRange(data.totalSpentPoints, 0, 100000000)
+      && data.mappings is list
+      && data.mappings.size() <= 200
+      && (data.mappings.size() == 0 || data.mappings[0] is map)
+      && isShortString(data.createdBy, 1, 128)
+      && data.createdBy == request.auth.uid
+      && data.createdAt is timestamp
+      && data.createdAt == request.time;
     }
 
     // --- Collection Rules ---
@@ -442,24 +498,53 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isBootstrappedAdmin();
     }
 
-    match /appUsers/{userId} {
-      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+    match /appUsers/{userEmail} {
+      allow get: if isValidEmailDocId(userEmail)
+        && isSignedIn()
+        && (
+          isAdmin() ||
+          (request.auth.token.email is string
+            && request.auth.token.email_verified == true
+            && authEmailLower() == userEmail)
+        );
       allow list: if isAdmin();
-      allow create: if isValidId(userId)
+      allow create: if isValidEmailDocId(userEmail)
         && isAdmin()
         && isValidAppUser(incoming())
+        && incoming().email == userEmail
         && incoming().createdBy == request.auth.uid;
-      allow update: if isValidId(userId)
+      allow update: if isValidEmailDocId(userEmail)
         && isAdmin()
         && isValidAppUser(incoming())
-        && incoming().createdBy == existing().createdBy
-        && incoming().username == existing().username
         && incoming().email == existing().email
+        && incoming().createdBy == existing().createdBy
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'canTeams', 'canRegister', 'canAuction',
           'canSchedule', 'canScorer', 'active', 'updatedBy', 'updatedAt'
         ]);
-      allow delete: if isValidId(userId) && isAdmin();
+      allow delete: if isValidEmailDocId(userEmail) && isAdmin();
+    }
+
+    match /homeSlides/{slideId} {
+      allow get: if isValidId(slideId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(slideId) && isAdmin() && isValidHomeSlide(incoming());
+      allow update: if isValidId(slideId)
+        && isAdmin()
+        && isValidHomeSlide(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'imageUrl', 'sortOrder',
+          'isPublic', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(slideId) && isAdmin();
+    }
+
+    match /auctionArchives/{archiveId} {
+      allow get: if isValidId(archiveId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(archiveId) && isAdmin() && isValidAuctionArchive(incoming());
+      allow update: if false;
+      allow delete: if isValidId(archiveId) && isAdmin();
     }
   }
 }

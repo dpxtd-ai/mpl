@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { LogOut, Menu, X } from 'lucide-react';
-import { PWAInstallButton } from './PWAInstallButton';
 
 export type AppView = 'home' | 'teams' | 'players' | 'schedule' | 'live';
 
@@ -39,9 +38,9 @@ export function Header({
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="font-display text-base sm:text-2xl font-bold tracking-tight text-[#141E1A] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#124E36]"
+          className="font-display text-lg sm:text-2xl font-bold tracking-tight text-[#141E1A] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#124E36]"
         >
-          Mothewada Premier League
+          Mothawada Premier League
         </button>
 
         <nav
@@ -68,13 +67,6 @@ export function Header({
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden lg:block">
-            <PWAInstallButton compact />
-          </div>
-          <div className="lg:hidden">
-            <PWAInstallButton iconOnly />
-          </div>
-
           <button
             type="button"
             onClick={onOpenManager}
@@ -130,7 +122,6 @@ export function Header({
             </button>
           ))}
           <div className="flex flex-col gap-2 pt-2">
-            <PWAInstallButton className="w-full py-2.5" />
             <button
               type="button"
               onClick={() => {

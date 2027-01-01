@@ -34,6 +34,73 @@ jobs:
           fi
       - name: Build site
         run: bun run build
+
+      - name: Set up Node.js for APK build
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java 17 for APK build
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Build Android APK (Capacitor)
+        id: build_apk
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          REPO_DIR="$PWD"
+          APK_DIR="/tmp/mpl-android"
+          rm -rf "$APK_DIR"
+          mkdir -p "$APK_DIR/www"
+          cp -r "$REPO_DIR/dist/"* "$APK_DIR/www/"
+
+          cd "$APK_DIR"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.mothawada.mpl",
+            "appName": "Mothawada Premier League",
+            "webDir": "www",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
+
+          npx cap add android
+
+          # Apply MPL app icon across mipmap densities
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p "android/app/src/main/res/mipmap-$density"
+            cp "$REPO_DIR/public/pwa-192x192.png" "android/app/src/main/res/mipmap-$density/ic_launcher.png"
+            cp "$REPO_DIR/public/pwa-192x192.png" "android/app/src/main/res/mipmap-$density/ic_launcher_round.png"
+            cp "$REPO_DIR/public/pwa-512x512.png" "android/app/src/main/res/mipmap-$density/ic_launcher_foreground.png"
+          done
+
+          if [ -n "${ANDROID_HOME:-}" ]; then
+            echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          fi
+
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$REPO_DIR/dist/mpl.apk"
+          ls -lh "$REPO_DIR/dist/mpl.apk"
+
+      - name: Upload APK artifact
+        if: steps.build_apk.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mpl-apk
+          path: ./dist/mpl.apk
+          retention-days: 30
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
