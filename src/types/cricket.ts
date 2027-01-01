@@ -3,6 +3,22 @@ export type AuctionStatus = 'unsold' | 'sold';
 export type MatchFormat = 'Overarm' | 'Underarm';
 export type MatchStatus = 'upcoming' | 'live' | 'completed';
 export type LiveMatchStatus = 'upcoming' | 'live' | 'innings-break' | 'stumps' | 'completed';
+export type WicketType = 'none' | 'bowled' | 'caught' | 'stumped' | 'run-out' | 'lbw';
+
+export interface PlayerLeagueStat {
+  leagueName: string;
+  monthYear: string;
+  format: MatchFormat;
+  teamName: string;
+  soldPoints: number;
+  matches: number;
+  runs: number;
+  wickets: number;
+  catches: number;
+  battingAvg: number;
+  strikeRate: number;
+  economy: number;
+}
 
 export interface TeamProfile {
   id: string;
@@ -69,6 +85,9 @@ export interface Player {
   recentScores: number[];
   bio: string;
   isPublic: boolean;
+  inCurrentAuction?: boolean;
+  rank?: number;
+  leagueStats?: PlayerLeagueStat[];
 }
 
 export interface MatchFixture {
@@ -97,12 +116,14 @@ export interface MatchFixture {
 
 export interface LiveScore {
   id: string;
+  activeMatchId?: string;
   matchTitle: string;
   series: string;
   format: MatchFormat;
   venue: string;
   status: LiveMatchStatus;
   statusNote: string;
+  tossSummary?: string;
   battingTeam: string;
   battingShort: string;
   bowlingTeam: string;
@@ -132,6 +153,28 @@ export interface LiveScore {
   recentBalls: string[];
   lastCommentary: string;
   commentaryLog: string[];
+  isPublic: boolean;
+}
+
+export interface MatchDelivery {
+  id: string;
+  matchId: string;
+  inningsNumber: number;
+  overNumber: number;
+  ballInOver: number;
+  overLabel: string;
+  outcome: string;
+  runsAdded: number;
+  isLegal: boolean;
+  strikerName: string;
+  nonStrikerName: string;
+  bowlerName: string;
+  wicketType: WicketType;
+  dismissedBatter: string;
+  fielderName: string;
+  commentary: string;
+  seq: number;
+  timestampIso: string;
   isPublic: boolean;
 }
 
@@ -167,14 +210,27 @@ export interface ArchivedPlayerMapping {
   soldPoints: number;
 }
 
+export interface ArchivedMatchSummary {
+  matchId: string;
+  title: string;
+  format: MatchFormat;
+  date: string;
+  scoreSummary: string;
+  resultSummary: string;
+  tossSummary: string;
+}
+
 export interface AuctionArchive {
   id: string;
   leagueName: string;
+  monthYear?: string;
+  format?: MatchFormat;
   archivedAtIso: string;
   archivedAtLabel: string;
   mappedPlayersCount: number;
   totalSpentPoints: number;
   mappings: ArchivedPlayerMapping[];
+  matchSummaries?: ArchivedMatchSummary[];
 }
 
 export const FIELD_LIMITS = {

@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { FIELD_LIMITS, type Player, type PlayerRole } from '../types/cricket';
-import { sanitizeId } from './cricketService';
+import { normalizePhotoUrl, sanitizeId } from './cricketService';
 
 export interface ParsedExcelResult {
   players: Player[];
@@ -124,7 +124,7 @@ export async function parsePlayersExcelFile(file: File): Promise<ParsedExcelResu
       : 500;
 
     const rawPhoto = String(getField(row, ['photourl', 'photo', 'imageurl', 'image', 'pic']) ?? '').trim();
-    const photoUrl = /^https?:\/\//i.test(rawPhoto) ? rawPhoto.slice(0, FIELD_LIMITS.PHOTO_URL_MAX) : '';
+    const photoUrl = normalizePhotoUrl(rawPhoto).slice(0, FIELD_LIMITS.PHOTO_URL_MAX);
 
     const bio = String(getField(row, ['bio', 'notes', 'note', 'description', 'about']) ?? '')
       .trim()
@@ -165,6 +165,9 @@ export async function parsePlayersExcelFile(file: File): Promise<ParsedExcelResu
       isCaptain: false,
       recentScores: [],
       bio,
+      inCurrentAuction: true,
+      rank: 0,
+      leagueStats: [],
       isPublic: true,
     });
   });

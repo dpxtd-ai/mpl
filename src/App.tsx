@@ -23,6 +23,7 @@ import {
   subscribeAuctionArchives,
   subscribeHomeSlides,
   subscribeLiveScore,
+  subscribeMatchDeliveries,
   subscribeMatches,
   subscribePlayers,
   subscribeTeamProfile,
@@ -35,6 +36,7 @@ import type {
   AuctionArchive,
   HomeSlide,
   LiveScore,
+  MatchDelivery,
   MatchFixture,
   Player,
   Team,
@@ -61,6 +63,7 @@ function CricketApp() {
   const [players, setPlayers] = useState<Player[]>(DEFAULT_PLAYERS);
   const [matches, setMatches] = useState<MatchFixture[]>(DEFAULT_MATCHES);
   const [liveScore, setLiveScore] = useState<LiveScore>(DEFAULT_LIVE_SCORE);
+  const [liveDeliveries, setLiveDeliveries] = useState<MatchDelivery[]>([]);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
 
   const [activeView, setActiveView] = useState<AppView>(() => viewFromHash());
@@ -157,6 +160,20 @@ function CricketApp() {
     return () => unsubOwn();
   }, [user]);
 
+  useEffect(() => {
+    const matchId = liveScore.activeMatchId || '';
+    if (!matchId) {
+      setLiveDeliveries([]);
+      return;
+    }
+    const unsub = subscribeMatchDeliveries(matchId, setLiveDeliveries);
+    return () => unsub();
+  }, [liveScore.activeMatchId]);
+
+  const activeSelectedPlayer = selectedPlayer
+    ? players.find((p) => p.id === selectedPlayer.id) ?? selectedPlayer
+    : null;
+
   const navigate = (view: AppView) => {
     setActiveView(view);
     window.location.hash = view === 'home' ? '' : view;
@@ -216,6 +233,7 @@ function CricketApp() {
         {activeView === 'schedule' && (
           <ScheduleSection
             matches={matches}
+            players={players}
             onOpenScheduleManager={() => openManager('schedule')}
             canSchedule={canSchedule}
           />
@@ -223,6 +241,8 @@ function CricketApp() {
         {activeView === 'live' && (
           <LiveMatchCenter
             live={liveScore}
+            players={players}
+            deliveries={liveDeliveries}
             isLiveSynced={isLiveSynced}
             onOpenSchedule={() => openManager('schedule')}
             canSchedule={canSchedule}
@@ -232,7 +252,7 @@ function CricketApp() {
 
       <Footer clubName={profile.name} />
 
-      <PlayerDrawer player={selectedPlayer} onClose={() => setSelectedPlayer(null)} />
+      <PlayerDrawer player={activeSelectedPlayer} onClose={() => setSelectedPlayer(null)} />
 
       <TeamManagerDrawer
         open={managerOpen}
@@ -246,6 +266,7 @@ function CricketApp() {
         auctionArchives={auctionArchives}
         teams={teams}
         live={liveScore}
+        deliveries={liveDeliveries}
         players={players}
         matches={matches}
         isLiveSynced={isLiveSynced}

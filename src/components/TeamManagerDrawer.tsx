@@ -1,21 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { signInWithPopup, type User } from 'firebase/auth';
 import {
   ArrowLeftRight,
+  CheckCircle2,
   Gavel,
   Pencil,
   Plus,
   Radio,
   Trash2,
+  Trophy,
   Upload,
-  User as UserIcon,
   X,
 } from 'lucide-react';
 import {
   activateMatchLive,
   assignPlayerToTeam,
+  completeMatchAndSyncStats,
   compressPlayerPhoto,
   formatOvers,
+  groupOutcomesByOver,
+  normalizePhotoUrl,
+  recordDeliveryAndScore,
   releasePlayerToPool,
   removeLiveScore,
   removeMatchFixture,
@@ -31,6 +36,7 @@ import {
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../lib/firebase';
 import { ExcelImportHistoryTab } from './ExcelImportHistoryTab';
 import { HomePageManagerTab } from './HomePageManagerTab';
+import { PlayerAvatar } from './PlayerAvatar';
 import { UsersAccessTab } from './UsersAccessTab';
 import type {
   AppUser,
@@ -38,6 +44,7 @@ import type {
   HomeSlide,
   LiveMatchStatus,
   LiveScore,
+  MatchDelivery,
   MatchFixture,
   MatchFormat,
   MatchStatus,
@@ -45,6 +52,7 @@ import type {
   PlayerRole,
   Team,
   TeamProfile,
+  WicketType,
 } from '../types/cricket';
 
 export type ManagerTab =
@@ -69,6 +77,7 @@ interface TeamManagerDrawerProps {
   auctionArchives: AuctionArchive[];
   teams: Team[];
   live: LiveScore;
+  deliveries: MatchDelivery[];
   players: Player[];
   matches: MatchFixture[];
   isLiveSynced: boolean;
@@ -86,6 +95,7 @@ export function TeamManagerDrawer({
   auctionArchives,
   teams,
   live,
+  deliveries,
   players,
   matches,
   isLiveSynced,
@@ -130,6 +140,29 @@ export function TeamManagerDrawer({
   const [draftLive, setDraftLive] = useState<LiveScore>(live);
   const [confirmResetLive, setConfirmResetLive] = useState(false);
 
+  // Addition-by-run / extra runs state
+  const [extraKind, setExtraKind] = useState<'run' | 'Wd' | 'Nb'>('run');
+  const [extraRunsInput, setExtraRunsInput] = useState('1');
+
+  // Inline Wicket Details state
+  const [wicketOpen, setWicketOpen] = useState(false);
+  const [wicketType, setWicketType] = useState<WicketType>('caught');
+  const [wicketDismissedSide, setWicketDismissedSide] = useState<'striker' | 'nonStriker'>('striker');
+  const [wicketBowler, setWicketBowler] = useState('');
+  const [wicketFielder, setWicketFielder] = useState('');
+  const [wicketRuns, setWicketRuns] = useState('0');
+  const [wicketNextBatter, setWicketNextBatter] = useState('');
+  const [wicketCommentary, setWicketCommentary] = useState('');
+  const [wicketCommTouched, setWicketCommTouched] = useState(false);
+
+  // Toss popup state when starting a live match
+  const [tossFixture, setTossFixture] = useState<MatchFixture | null>(null);
+  const [tossWinnerId, setTossWinnerId] = useState('');
+  const [tossDecision, setTossDecision] = useState<'bat' | 'bowl'>('bat');
+  const [tossStriker, setTossStriker] = useState('');
+  const [tossNonStriker, setTossNonStriker] = useState('');
+  const [tossBowler, setTossBowler] = useState('');
+
   // Admin inline edit state
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
@@ -148,7 +181,8 @@ export function TeamManagerDrawer({
 
   useEffect(() => {
     if (!auctionPlayerId && players.length > 0) {
-      const firstUnsold = players.find((p) => p.auctionStatus === 'unsold') ?? players[0];
+      const activePool = players.filter((p) => p.inCurrentAuction !== false);
+      const firstUnsold = activePool.find((p) => p.auctionStatus === 'unsold') ?? activePool[0] ?? players[0];
       setAuctionPlayerId(firstUnsold.id);
       setAuctionBuyPoints(String(firstUnsold.basePoints || 500));
     }
@@ -220,6 +254,78 @@ export function TeamManagerDrawer({
       setTab(visibleTabs[0].id);
     }
   }, [open, tab, visibleTabs.map((t) => t.id).join(',')]);
+
+  const photoMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of players) {
+      if (p.photoUrl) map.set(p.name.trim().toLowerCase(), p.photoUrl);
+    }
+    return map;
+  }, [players]);
+
+  const photoFor = (name: string) => photoMap.get(name.trim().toLowerCase()) ?? '';
+
+  const buildAutoWicketSentence = (
+    overLabel: string,
+    dismissal: WicketType,
+    batterOut: string,
+    bowler: string,
+    fielder: string,
+    extraRuns: number
+  ) => {
+    const b = batterOut || 'Batter';
+    const bw = bowler || 'Bowler';
+    const fl = fielder.trim();
+    if (dismissal === 'caught') {
+      return fl
+        ? `${overLabel} — WICKET! ${b} caught by ${fl} off ${bw}.`
+        : `${overLabel} — WICKET! ${b} caught out off ${bw}.`;
+    }
+    if (dismissal === 'bowled') {
+      return `${overLabel} — WICKET! ${b} clean bowled by ${bw}.`;
+    }
+    if (dismissal === 'stumped') {
+      return fl
+        ? `${overLabel} — WICKET! ${b} stumped by ${fl} off ${bw}.`
+        : `${overLabel} — WICKET! ${b} stumped off ${bw}.`;
+    }
+    if (dismissal === 'run-out') {
+      const runNote = extraRuns > 0 ? ` (${extraRuns} run${extraRuns === 1 ? '' : 's'} completed)` : '';
+      return fl
+        ? `${overLabel} — WICKET! ${b} run out by ${fl}${runNote}.`
+        : `${overLabel} — WICKET! ${b} run out${runNote}.`;
+    }
+    return `${overLabel} — WICKET! ${b} lbw b ${bw}.`;
+  };
+
+  useEffect(() => {
+    if (!wicketOpen || wicketCommTouched) return;
+    const nextOverLabel = formatOvers(draftLive.legalBalls + 1);
+    const outName =
+      wicketDismissedSide === 'striker' ? draftLive.strikerName : draftLive.nonStrikerName;
+    setWicketCommentary(
+      buildAutoWicketSentence(
+        nextOverLabel,
+        wicketType,
+        outName,
+        wicketBowler || draftLive.bowlerName,
+        wicketFielder,
+        Math.max(0, Math.round(Number(wicketRuns) || 0))
+      )
+    );
+  }, [
+    wicketOpen,
+    wicketCommTouched,
+    wicketType,
+    wicketDismissedSide,
+    wicketBowler,
+    wicketFielder,
+    wicketRuns,
+    draftLive.legalBalls,
+    draftLive.strikerName,
+    draftLive.nonStrikerName,
+    draftLive.bowlerName,
+  ]);
 
   if (!open) return null;
 
@@ -346,6 +452,7 @@ export function TeamManagerDrawer({
       await savePlayer({
         ...editingPlayer,
         name: editingPlayer.name.trim(),
+        photoUrl: normalizePhotoUrl(editingPlayer.photoUrl),
         jerseyNumber: Math.max(0, Math.min(99, Math.round(editingPlayer.jerseyNumber || 0))),
         basePoints: Math.max(0, Math.round(editingPlayer.basePoints || 0)),
         battingStyle: editingPlayer.battingStyle.trim() || 'Right-hand bat',
@@ -448,7 +555,7 @@ export function TeamManagerDrawer({
         role: newPlayerRole,
         battingStyle: newPlayerBatStyle.trim() || 'Right-hand bat',
         bowlingStyle: newPlayerBowlStyle.trim() || 'None',
-        photoUrl: newPlayerPhoto.trim(),
+        photoUrl: normalizePhotoUrl(newPlayerPhoto),
         basePoints: Math.max(0, Math.round(Number(newPlayerBasePts) || 0)),
         soldPoints: 0,
         auctionStatus: 'unsold',
@@ -470,6 +577,9 @@ export function TeamManagerDrawer({
         isCaptain: false,
         recentScores: [],
         bio: newPlayerBio.trim(),
+        inCurrentAuction: true,
+        rank: 0,
+        leagueStats: [],
         isPublic: true,
       };
       await savePlayer(player);
@@ -508,7 +618,9 @@ export function TeamManagerDrawer({
       const pts = Number(auctionBuyPoints) || 0;
       await assignPlayerToTeam(player, team, pts, teams);
       if (!isAdmin) {
-        const nextUnsold = players.find((p) => p.id !== player.id && p.auctionStatus === 'unsold');
+        const nextUnsold = players.find(
+          (p) => p.id !== player.id && p.inCurrentAuction !== false && p.auctionStatus === 'unsold'
+        );
         setAuctionPlayerId(nextUnsold?.id ?? '');
         setAuctionBuyPoints(String(nextUnsold?.basePoints || 500));
       }
@@ -591,42 +703,114 @@ export function TeamManagerDrawer({
     }
   };
 
-  const applyBall = async (ball: '0' | '1' | '2' | '3' | '4' | '6' | 'W' | 'Wd' | 'Nb') => {
+  const openTossModal = (fixture: MatchFixture) => {
+    setTossFixture(fixture);
+    setTossWinnerId(fixture.teamAId);
+    setTossDecision('bat');
+    const teamARoster = players.filter(
+      (p) => p.auctionStatus === 'sold' && (p.teamId === fixture.teamAId || p.teamName === fixture.teamAName)
+    );
+    const teamBRoster = players.filter(
+      (p) => p.auctionStatus === 'sold' && (p.teamId === fixture.teamBId || p.teamName === fixture.teamBName)
+    );
+    setTossStriker(teamARoster[0]?.name ?? '');
+    setTossNonStriker(teamARoster[1]?.name ?? '');
+    setTossBowler(teamBRoster[0]?.name ?? '');
+  };
+
+  const handleConfirmStartLive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !tossFixture) return;
+    const winnerIsA = tossWinnerId === tossFixture.teamAId;
+    const winnerName = winnerIsA ? tossFixture.teamAName : tossFixture.teamBName;
+    const battingIsA =
+      (winnerIsA && tossDecision === 'bat') || (!winnerIsA && tossDecision === 'bowl');
+
+    const battingTeam = battingIsA ? tossFixture.teamAName : tossFixture.teamBName;
+    const battingShort = battingIsA ? tossFixture.teamAShort : tossFixture.teamBShort;
+    const bowlingTeam = battingIsA ? tossFixture.teamBName : tossFixture.teamAName;
+    const bowlingShort = battingIsA ? tossFixture.teamBShort : tossFixture.teamAShort;
+    const tossSummary = `${winnerName} won the toss and elected to ${tossDecision === 'bat' ? 'bat' : 'bowl'} first`;
+
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await activateMatchLive(tossFixture, {
+        tossSummary,
+        battingTeam,
+        battingShort,
+        bowlingTeam,
+        bowlingShort,
+        strikerName: tossStriker.trim() || 'Striker',
+        nonStrikerName: tossNonStriker.trim() || 'Non-Striker',
+        bowlerName: tossBowler.trim() || 'Bowler',
+      });
+      setTossFixture(null);
+      setTab('scorer');
+      showNotice(
+        'ok',
+        `${tossFixture.teamAName} vs ${tossFixture.teamBName} is now LIVE! ${tossSummary}.`
+      );
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Failed to start match.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const commitDelivery = async (params: {
+    outcome: string;
+    runsAdded: number;
+    isLegal: boolean;
+    isWicket: boolean;
+    wicketTypeValue: WicketType;
+    dismissedSide?: 'striker' | 'nonStriker';
+    bowlerOverride?: string;
+    fielderName?: string;
+    nextBatterName?: string;
+    customCommentary?: string;
+    batRunsOverride?: number;
+  }) => {
     if (!canScorer) return;
     setBusy(true);
     setFeedback(null);
     try {
       const next: LiveScore = { ...draftLive, status: 'live' };
-      const isExtra = ball === 'Wd' || ball === 'Nb';
-      const runsAdded =
-        ball === 'Wd' || ball === 'Nb' || ball === '1'
-          ? 1
-          : ball === '2'
-            ? 2
-            : ball === '3'
-              ? 3
-              : ball === '4'
-                ? 4
-                : ball === '6'
-                  ? 6
-                  : 0;
+      const preStriker = next.strikerName || 'Striker';
+      const preNonStriker = next.nonStrikerName || 'Non-Striker';
+      const preBowler = params.bowlerOverride?.trim() || next.bowlerName || 'Bowler';
+      next.bowlerName = preBowler;
+
+      const runsAdded = Math.max(0, Math.round(params.runsAdded));
+      const batRuns =
+        params.batRunsOverride !== undefined
+          ? Math.max(0, Math.round(params.batRunsOverride))
+          : params.isLegal && !params.isWicket
+            ? runsAdded
+            : 0;
 
       next.runs += runsAdded;
-      next.bowlerRuns += runsAdded;
+      if (params.wicketTypeValue !== 'run-out') {
+        next.bowlerRuns += runsAdded;
+      }
 
-      if (!isExtra) {
+      if (params.isLegal) {
         next.legalBalls += 1;
         next.bowlerLegalBalls += 1;
         next.strikerBalls += 1;
       }
 
-      if (ball === 'W') {
+      let dismissedBatter = '';
+      if (params.isWicket) {
         next.wickets = Math.min(10, next.wickets + 1);
-        next.bowlerWickets = Math.min(10, next.bowlerWickets + 1);
-      } else if (!isExtra) {
-        next.strikerRuns += runsAdded;
-        if (ball === '4') next.strikerFours += 1;
-        if (ball === '6') next.strikerSixes += 1;
+        if (params.wicketTypeValue !== 'run-out') {
+          next.bowlerWickets = Math.min(10, next.bowlerWickets + 1);
+        }
+        dismissedBatter = params.dismissedSide === 'nonStriker' ? preNonStriker : preStriker;
+      } else if (batRuns > 0) {
+        next.strikerRuns += batRuns;
+        if (batRuns === 4 && params.isLegal) next.strikerFours += 1;
+        if (batRuns === 6 && params.isLegal) next.strikerSixes += 1;
       }
 
       if (next.target > 0) {
@@ -646,26 +830,51 @@ export function TeamManagerDrawer({
       }
 
       const overLabel = formatOvers(next.legalBalls);
+      const overNumber = Math.max(1, Math.floor(Math.max(0, next.legalBalls - (params.isLegal ? 1 : 0)) / 6) + 1);
+      const ballInOver = params.isLegal ? ((next.legalBalls - 1) % 6) + 1 : (next.legalBalls % 6);
+      const seq = deliveries.length > 0 ? Math.max(...deliveries.map((d) => d.seq)) + 1 : 1;
+
       const textNote =
+        params.customCommentary?.trim() ||
         commentaryInput.trim() ||
-        `${overLabel} — ${next.bowlerName} to ${next.strikerName}, ${
-          ball === 'W'
+        `${overLabel} — ${preBowler} to ${preStriker}, ${
+          params.isWicket
             ? 'WICKET!'
-            : ball === 'Wd'
-              ? 'wide, 1 extra.'
-              : ball === 'Nb'
-                ? 'no ball, 1 extra.'
-                : ball === '0'
+            : params.outcome.startsWith('Wd')
+              ? `wide, ${runsAdded} extra${runsAdded === 1 ? '' : 's'}.`
+              : params.outcome.startsWith('Nb')
+                ? `no ball, ${runsAdded} extra${runsAdded === 1 ? '' : 's'}.`
+                : runsAdded === 0
                   ? 'no run.'
                   : `${runsAdded} run${runsAdded === 1 ? '' : 's'}.`
         }`;
 
-      next.recentBalls = [...next.recentBalls, ball].slice(-12);
+      next.recentBalls = [...next.recentBalls, params.outcome].slice(-12);
       next.lastCommentary = textNote;
       next.commentaryLog = [textNote, ...next.commentaryLog].slice(0, 12);
 
-      const shouldSwapForRuns = !isExtra && (ball === '1' || ball === '3');
-      const shouldSwapForOver = !isExtra && next.legalBalls % 6 === 0;
+      // Replace dismissed batter with next batter if provided
+      if (params.isWicket && params.nextBatterName?.trim()) {
+        const nextName = params.nextBatterName.trim();
+        if (params.dismissedSide === 'nonStriker') {
+          next.nonStrikerName = nextName;
+          next.nonStrikerRuns = 0;
+          next.nonStrikerBalls = 0;
+          next.nonStrikerFours = 0;
+          next.nonStrikerSixes = 0;
+        } else {
+          next.strikerName = nextName;
+          next.strikerRuns = 0;
+          next.strikerBalls = 0;
+          next.strikerFours = 0;
+          next.strikerSixes = 0;
+        }
+      }
+
+      // Auto-swap strike on odd runs / end of over
+      const runsForSwap = params.isLegal ? runsAdded : Math.max(0, runsAdded - 1);
+      const shouldSwapForRuns = !params.isWicket && runsForSwap % 2 === 1;
+      const shouldSwapForOver = params.isLegal && next.legalBalls % 6 === 0;
       if (shouldSwapForRuns !== shouldSwapForOver) {
         const tmp = {
           n: next.strikerName,
@@ -686,16 +895,40 @@ export function TeamManagerDrawer({
         next.nonStrikerSixes = tmp.s;
       }
 
-      if (isAdmin) {
-        await saveLiveScore(next);
-      } else {
-        await updateLiveScoreScoring(next);
-      }
+      await recordDeliveryAndScore(
+        next,
+        {
+          matchId: next.activeMatchId || '',
+          inningsNumber: next.inningsNumber || 1,
+          overNumber,
+          ballInOver,
+          overLabel,
+          outcome: params.outcome,
+          runsAdded,
+          isLegal: params.isLegal,
+          strikerName: preStriker,
+          nonStrikerName: preNonStriker,
+          bowlerName: preBowler,
+          wicketType: params.wicketTypeValue,
+          dismissedBatter,
+          fielderName: params.fielderName?.trim() || '',
+          commentary: textNote,
+          seq,
+          timestampIso: new Date().toISOString(),
+        },
+        isAdmin
+      );
+
       setDraftLive(next);
       setCommentaryInput('');
+      setWicketOpen(false);
+      setWicketFielder('');
+      setWicketNextBatter('');
+      setWicketRuns('0');
+      setWicketCommTouched(false);
       showNotice(
         'ok',
-        `Recorded ${ball} · ${next.battingShort} ${next.runs}/${next.wickets} (${overLabel})`
+        `Recorded ${params.outcome} · ${next.battingShort} ${next.runs}/${next.wickets} (${overLabel})`
       );
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Unable to save ball.');
@@ -704,8 +937,187 @@ export function TeamManagerDrawer({
     }
   };
 
+  const applyBall = async (ball: '0' | '1' | '2' | '3' | '4' | '6' | 'W' | 'Wd' | 'Nb') => {
+    if (!canScorer) return;
+    if (ball === 'W') {
+      setWicketType('caught');
+      setWicketDismissedSide('striker');
+      setWicketBowler(draftLive.bowlerName || '');
+      setWicketFielder('');
+      setWicketRuns('0');
+      setWicketNextBatter('');
+      setWicketCommTouched(false);
+      setWicketOpen(true);
+      return;
+    }
+    const isExtra = ball === 'Wd' || ball === 'Nb';
+    const runsAdded =
+      ball === 'Wd' || ball === 'Nb' || ball === '1'
+        ? 1
+        : ball === '2'
+          ? 2
+          : ball === '3'
+            ? 3
+            : ball === '4'
+              ? 4
+              : ball === '6'
+                ? 6
+                : 0;
+    await commitDelivery({
+      outcome: ball,
+      runsAdded,
+      isLegal: !isExtra,
+      isWicket: false,
+      wicketTypeValue: 'none',
+    });
+  };
+
+  const handleAddExtraRuns = async (kind: 'run' | 'Wd' | 'Nb', amount: number) => {
+    const safeRuns = Math.max(0, Math.min(12, Math.round(amount)));
+    if (kind === 'run') {
+      if (safeRuns === 0) return;
+      await commitDelivery({
+        outcome: String(safeRuns),
+        runsAdded: safeRuns,
+        isLegal: true,
+        isWicket: false,
+        wicketTypeValue: 'none',
+        batRunsOverride: safeRuns,
+      });
+    } else {
+      const total = 1 + safeRuns;
+      const label = safeRuns > 0 ? `${kind}+${safeRuns}` : kind;
+      await commitDelivery({
+        outcome: label,
+        runsAdded: total,
+        isLegal: false,
+        isWicket: false,
+        wicketTypeValue: 'none',
+        batRunsOverride: 0,
+      });
+    }
+  };
+
+  const handleConfirmWicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const extraR = Math.max(0, Math.min(6, Math.round(Number(wicketRuns) || 0)));
+    const outcome = extraR > 0 ? `W+${extraR}` : 'W';
+    await commitDelivery({
+      outcome,
+      runsAdded: extraR,
+      isLegal: true,
+      isWicket: true,
+      wicketTypeValue: wicketType,
+      dismissedSide: wicketDismissedSide,
+      bowlerOverride: wicketBowler || draftLive.bowlerName,
+      fielderName: wicketFielder,
+      nextBatterName: wicketNextBatter,
+      customCommentary: wicketCommentary,
+      batRunsOverride: 0,
+    });
+  };
+
+  const handleSavePlayersOnCrease = async () => {
+    if (!canScorer) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const updated: LiveScore = {
+        ...draftLive,
+        strikerName: draftLive.strikerName.trim() || 'Striker',
+        nonStrikerName: draftLive.nonStrikerName.trim() || 'Non-Striker',
+        bowlerName: draftLive.bowlerName.trim() || 'Bowler',
+      };
+      if (isAdmin) {
+        await saveLiveScore(updated);
+      } else {
+        await updateLiveScoreScoring(updated);
+      }
+      setDraftLive(updated);
+      showNotice('ok', 'Saved striker, non-striker, and bowler names.');
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Could not save player names.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCompleteActiveMatch = async () => {
+    if (!isAdmin) return;
+    const fixture = matches.find((m) => m.id === draftLive.activeMatchId);
+    if (!fixture) {
+      showNotice('err', 'No linked scheduled match found for the current live scoreboard.');
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const monthYear = new Date().toLocaleString(undefined, { month: 'long', year: 'numeric' });
+      const synced = await completeMatchAndSyncStats(
+        fixture,
+        draftLive,
+        players,
+        deliveries,
+        profile.name,
+        monthYear
+      );
+      setDraftLive({ ...draftLive, status: 'completed' });
+      showNotice(
+        'ok',
+        `Match completed! Synced career stats, league-wise records, and rankings for ${synced} player(s).`
+      );
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Failed to complete match.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const selectedAuctionTeam = teams.find((t) => t.id === auctionTeamId);
   const selectedAuctionPlayer = players.find((p) => p.id === auctionPlayerId);
+
+  const battingRoster = players.filter(
+    (p) =>
+      p.auctionStatus === 'sold' &&
+      (p.teamName.toLowerCase() === draftLive.battingTeam.toLowerCase() ||
+        p.teamId === teams.find((t) => t.shortCode === draftLive.battingShort)?.id)
+  );
+  const bowlingRoster = players.filter(
+    (p) =>
+      p.auctionStatus === 'sold' &&
+      (p.teamName.toLowerCase() === draftLive.bowlingTeam.toLowerCase() ||
+        p.teamId === teams.find((t) => t.shortCode === draftLive.bowlingShort)?.id)
+  );
+  const battingNameOptions = battingRoster.length > 0 ? battingRoster : players;
+  const bowlingNameOptions = bowlingRoster.length > 0 ? bowlingRoster : players;
+
+  const tossWinnerIsA = tossFixture ? tossWinnerId === tossFixture.teamAId : true;
+  const tossBatIsA = tossFixture
+    ? (tossWinnerIsA && tossDecision === 'bat') || (!tossWinnerIsA && tossDecision === 'bowl')
+    : true;
+  const tossBatRoster = tossFixture
+    ? players.filter(
+        (p) =>
+          p.auctionStatus === 'sold' &&
+          (p.teamId === (tossBatIsA ? tossFixture.teamAId : tossFixture.teamBId) ||
+            p.teamName === (tossBatIsA ? tossFixture.teamAName : tossFixture.teamBName))
+      )
+    : [];
+  const tossBowlRoster = tossFixture
+    ? players.filter(
+        (p) =>
+          p.auctionStatus === 'sold' &&
+          (p.teamId === (tossBatIsA ? tossFixture.teamBId : tossFixture.teamAId) ||
+            p.teamName === (tossBatIsA ? tossFixture.teamBName : tossFixture.teamAName))
+      )
+    : [];
+  const tossBatOptions = tossBatRoster.length > 0 ? tossBatRoster : players;
+  const tossBowlOptions = tossBowlRoster.length > 0 ? tossBowlRoster : players;
+
+  const scorerOverGroups =
+    deliveries.length > 0
+      ? groupOutcomesByOver(deliveries.map((d) => ({ outcome: d.outcome, isLegal: d.isLegal })))
+      : groupOutcomesByOver(draftLive.recentBalls.map((b) => ({ outcome: b })));
 
   return (
     <div
@@ -1004,17 +1416,11 @@ export function TeamManagerDrawer({
                 </p>
 
                 <div className="flex items-center gap-4">
-                  {newPlayerPhoto ? (
-                    <img
-                      src={newPlayerPhoto}
-                      alt="Player preview"
-                      className="w-16 h-16 rounded-md object-cover border border-[#DCE3DE] shrink-0"
-                    />
-                  ) : (
-                    <span className="w-16 h-16 rounded-md bg-[#EEF2EF] border border-[#DCE3DE] inline-flex items-center justify-center text-[#4B5B54] shrink-0">
-                      <UserIcon className="w-6 h-6" aria-hidden="true" />
-                    </span>
-                  )}
+                  <PlayerAvatar
+                    name={newPlayerName || 'Player'}
+                    photoUrl={normalizePhotoUrl(newPlayerPhoto)}
+                    size="lg"
+                  />
                   <div className="flex-1 space-y-2">
                     <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#CBD5CE] bg-white text-[#141E1A] rounded-md hover:bg-[#F6F8F6] cursor-pointer">
                       <Upload className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1032,7 +1438,7 @@ export function TeamManagerDrawer({
                       disabled={!canRegister}
                       value={newPlayerPhoto.startsWith('data:') ? '' : newPlayerPhoto}
                       onChange={(e) => setNewPlayerPhoto(e.target.value)}
-                      placeholder="Or paste HTTPS image URL"
+                      placeholder="Or paste HTTPS / Google Drive photo link"
                       className="w-full px-3 py-1.5 text-xs border border-[#DCE3DE] rounded-md text-[#141E1A]"
                     />
                   </div>
@@ -1127,24 +1533,21 @@ export function TeamManagerDrawer({
                     <li key={p.id} className="py-3 space-y-3 text-sm">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          {p.photoUrl ? (
-                            <img
-                              src={p.photoUrl}
-                              alt={p.name}
-                              className="w-8 h-8 rounded-sm object-cover shrink-0"
-                            />
-                          ) : (
-                            <span className="w-8 h-8 rounded-sm bg-[#EEF2EF] inline-flex items-center justify-center text-[#4B5B54] shrink-0">
-                              <UserIcon className="w-4 h-4" aria-hidden="true" />
-                            </span>
-                          )}
+                          <PlayerAvatar name={p.name} photoUrl={p.photoUrl} size="xs" />
                           <div className="min-w-0">
-                            <p className="font-medium text-[#141E1A] truncate">{p.name}</p>
+                            <p className="font-medium text-[#141E1A] truncate">
+                              {p.name}{' '}
+                              <span className="text-xs font-mono text-[#124E36]">
+                                (Rank {(p.rank ?? 0) > 0 ? `#${p.rank}` : '0'})
+                              </span>
+                            </p>
                             <p className="text-xs text-[#4B5B54] font-mono tabular-nums">
                               #{p.jerseyNumber} · Base {p.basePoints.toLocaleString()} pts ·{' '}
                               {p.auctionStatus === 'sold'
                                 ? `Sold to ${p.teamName} (${p.soldPoints.toLocaleString()} pts)`
-                                : 'Unsold'}
+                                : p.inCurrentAuction === false
+                                  ? 'Past League'
+                                  : 'Unsold'}
                             </p>
                           </div>
                         </div>
@@ -1397,7 +1800,10 @@ export function TeamManagerDrawer({
                   >
                     <option value="">Select a player…</option>
                     {players
-                      .filter((p) => isAdmin || p.auctionStatus === 'unsold')
+                      .filter(
+                        (p) =>
+                          p.inCurrentAuction !== false && (isAdmin || p.auctionStatus === 'unsold')
+                      )
                       .map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name} ({p.auctionStatus === 'sold' ? `Sold · ${p.teamName}` : `Unsold · Base ${p.basePoints}`})
@@ -1478,11 +1884,14 @@ export function TeamManagerDrawer({
                           className="py-3 space-y-2.5 text-sm"
                         >
                           <div className="flex items-center justify-between gap-3">
-                            <div>
-                              <p className="font-medium text-[#141E1A]">{p.name}</p>
-                              <p className="text-xs text-[#4B5B54] font-mono tabular-nums">
-                                {p.teamName} · {p.soldPoints.toLocaleString()} pts
-                              </p>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <PlayerAvatar name={p.name} photoUrl={p.photoUrl} size="xs" />
+                              <div className="min-w-0">
+                                <p className="font-medium text-[#141E1A] truncate">{p.name}</p>
+                                <p className="text-xs text-[#4B5B54] font-mono tabular-nums">
+                                  {p.teamName} · {p.soldPoints.toLocaleString()} pts
+                                </p>
+                              </div>
                             </div>
                             {isAdmin && (
                               <div className="flex items-center gap-1.5 shrink-0">
@@ -1698,70 +2107,73 @@ export function TeamManagerDrawer({
                             {m.format} · {m.overs} ov · {m.date} · {m.status}
                           </p>
                         </div>
-                        {isAdmin && (
-                          <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          {m.status === 'upcoming' && isAdmin && (
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={async () => {
-                                setBusy(true);
-                                try {
-                                  await activateMatchLive(m);
-                                  setTab('scorer');
-                                  showNotice(
-                                    'ok',
-                                    `${m.teamAName} vs ${m.teamBName} is now LIVE!`
-                                  );
-                                } catch (err) {
-                                  showNotice(
-                                    'err',
-                                    err instanceof Error ? err.message : 'Failed to start match.'
-                                  );
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
+                              onClick={() => openTossModal(m)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] cursor-pointer whitespace-nowrap"
                             >
                               <Radio className="w-3 h-3" aria-hidden="true" />
                               Start Live
                             </button>
+                          )}
+                          {m.status === 'live' && canScorer && (
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() =>
-                                setEditingMatch(editingMatch?.id === m.id ? null : { ...m })
-                              }
-                              aria-label="Edit fixture"
-                              className="p-2 text-[#4B5B54] hover:text-[#124E36] cursor-pointer"
+                              onClick={() => setTab('scorer')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#9E2A2B] text-white rounded-md hover:opacity-90 cursor-pointer whitespace-nowrap"
                             >
-                              <Pencil className="w-4 h-4" />
+                              <Radio className="w-3 h-3 animate-pulse" aria-hidden="true" />
+                              Live Now
                             </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={async () => {
-                                setBusy(true);
-                                try {
-                                  await removeMatchFixture(m.id);
-                                  if (editingMatch?.id === m.id) setEditingMatch(null);
-                                  showNotice('ok', 'Fixture deleted.');
-                                } catch (err) {
-                                  showNotice(
-                                    'err',
-                                    err instanceof Error ? err.message : 'Delete failed.'
-                                  );
-                                } finally {
-                                  setBusy(false);
+                          )}
+                          {m.status === 'completed' && (
+                            <span className="text-xs font-medium text-[#124E36] px-2 py-1">
+                              Completed
+                            </span>
+                          )}
+                          {isAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  setEditingMatch(editingMatch?.id === m.id ? null : { ...m })
                                 }
-                              }}
-                              aria-label="Delete fixture"
-                              className="p-2 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        )}
+                                aria-label="Edit fixture"
+                                className="p-2 text-[#4B5B54] hover:text-[#124E36] cursor-pointer"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    await removeMatchFixture(m.id);
+                                    if (editingMatch?.id === m.id) setEditingMatch(null);
+                                    showNotice('ok', 'Fixture deleted.');
+                                  } catch (err) {
+                                    showNotice(
+                                      'err',
+                                      err instanceof Error ? err.message : 'Delete failed.'
+                                    );
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                                aria-label="Delete fixture"
+                                className="p-2 text-[#4B5B54] hover:text-[#9E2A2B] cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
 
                       {isAdmin && editingMatch?.id === m.id && (
@@ -1902,38 +2314,45 @@ export function TeamManagerDrawer({
 
           {/* 5. LIVE SCORER */}
           {tab === 'scorer' && canScorer && (
-            <div className="space-y-6">
-              <div className="p-4 bg-[#0D261C] text-white rounded-md flex items-baseline justify-between gap-4">
-                <div>
-                  <p className="text-xs text-[#B8CEC1]">
-                    {draftLive.battingTeam} · {draftLive.format}
-                  </p>
-                  <p className="font-mono tabular-nums text-3xl font-semibold">
-                    {draftLive.runs}/{draftLive.wickets}
-                    <span className="text-sm text-[#B8CEC1] ml-2">
-                      ({formatOvers(draftLive.legalBalls)}/{draftLive.oversLimit} ov)
-                    </span>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={!canScorer || busy}
-                  onClick={async () => {
-                    const swapped: LiveScore = {
-                      ...draftLive,
-                      strikerName: draftLive.nonStrikerName,
-                      strikerRuns: draftLive.nonStrikerRuns,
-                      strikerBalls: draftLive.nonStrikerBalls,
-                      strikerFours: draftLive.nonStrikerFours,
-                      strikerSixes: draftLive.nonStrikerSixes,
-                      nonStrikerName: draftLive.strikerName,
-                      nonStrikerRuns: draftLive.strikerRuns,
-                      nonStrikerBalls: draftLive.strikerBalls,
-                      nonStrikerFours: draftLive.strikerFours,
-                      nonStrikerSixes: draftLive.strikerSixes,
-                    };
-                    setDraftLive(swapped);
-                    if (canScorer) {
+            <div className="space-y-5">
+              {/* Scoreboard Header with Player Photos & Toss */}
+              <div className="p-4 sm:p-5 bg-[#0D261C] text-white rounded-md space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <p className="text-xs text-[#B8CEC1]">
+                      {draftLive.battingTeam} · {draftLive.format} (locked from schedule)
+                    </p>
+                    <p className="font-mono tabular-nums text-3xl font-semibold">
+                      {draftLive.runs}/{draftLive.wickets}
+                      <span className="text-sm text-[#B8CEC1] ml-2">
+                        ({formatOvers(draftLive.legalBalls)}/{draftLive.oversLimit} ov)
+                      </span>
+                    </p>
+                    {draftLive.tossSummary && (
+                      <p className="inline-flex items-center gap-1.5 text-[11px] text-[#E4B85E]">
+                        <Trophy className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>{draftLive.tossSummary}</span>
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canScorer || busy}
+                    onClick={async () => {
+                      const swapped: LiveScore = {
+                        ...draftLive,
+                        strikerName: draftLive.nonStrikerName,
+                        strikerRuns: draftLive.nonStrikerRuns,
+                        strikerBalls: draftLive.nonStrikerBalls,
+                        strikerFours: draftLive.nonStrikerFours,
+                        strikerSixes: draftLive.nonStrikerSixes,
+                        nonStrikerName: draftLive.strikerName,
+                        nonStrikerRuns: draftLive.strikerRuns,
+                        nonStrikerBalls: draftLive.strikerBalls,
+                        nonStrikerFours: draftLive.strikerFours,
+                        nonStrikerSixes: draftLive.strikerSixes,
+                      };
+                      setDraftLive(swapped);
                       setBusy(true);
                       try {
                         if (isAdmin) {
@@ -1941,19 +2360,174 @@ export function TeamManagerDrawer({
                         } else {
                           await updateLiveScoreScoring(swapped);
                         }
-                        showNotice('ok', 'Strike swapped.');
+                        showNotice('ok', `Strike swapped: ${swapped.strikerName} is now on strike.`);
                       } catch (err) {
-                        showNotice('err', err instanceof Error ? err.message : 'Could not swap strike.');
+                        showNotice(
+                          'err',
+                          err instanceof Error ? err.message : 'Could not swap strike.'
+                        );
                       } finally {
                         setBusy(false);
                       }
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/20 rounded-sm disabled:opacity-40 cursor-pointer whitespace-nowrap"
-                >
-                  <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  Swap Strike
-                </button>
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white/15 hover:bg-white/25 rounded-sm disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    Swap Strike
+                  </button>
+                </div>
+
+                {/* Active Striker / Non-Striker / Bowler Strip with Photos */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-white/15 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <PlayerAvatar
+                      name={draftLive.strikerName}
+                      photoUrl={photoFor(draftLive.strikerName)}
+                      size="xs"
+                      dark
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[#9AB6A6] text-[10px] uppercase">Striker *</p>
+                      <p className="font-semibold text-white truncate">
+                        {draftLive.strikerName}{' '}
+                        <span className="font-mono text-[#E4B85E]">
+                          {draftLive.strikerRuns}({draftLive.strikerBalls})
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <PlayerAvatar
+                      name={draftLive.nonStrikerName}
+                      photoUrl={photoFor(draftLive.nonStrikerName)}
+                      size="xs"
+                      dark
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[#9AB6A6] text-[10px] uppercase">Non-Striker</p>
+                      <p className="font-medium text-[#E5EDE8] truncate">
+                        {draftLive.nonStrikerName}{' '}
+                        <span className="font-mono text-[#B8CEC1]">
+                          {draftLive.nonStrikerRuns}({draftLive.nonStrikerBalls})
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <PlayerAvatar
+                      name={draftLive.bowlerName}
+                      photoUrl={photoFor(draftLive.bowlerName)}
+                      size="xs"
+                      dark
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[#9AB6A6] text-[10px] uppercase">Bowler</p>
+                      <p className="font-medium text-white truncate">
+                        {draftLive.bowlerName}{' '}
+                        <span className="font-mono text-[#B8CEC1]">
+                          {draftLive.bowlerWickets}/{draftLive.bowlerRuns} (
+                          {formatOvers(draftLive.bowlerLegalBalls)})
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Over-wise pipe-separated balls summary */}
+                {scorerOverGroups.length > 0 && (
+                  <div className="pt-3 border-t border-white/15 flex flex-wrap items-center gap-y-2 gap-x-1 font-mono text-[11px]">
+                    <span className="text-[#9AB6A6] mr-1 font-sans text-[11px]">Overs:</span>
+                    {scorerOverGroups.map((over, ovIdx) => (
+                      <span key={ovIdx} className="inline-flex items-center gap-1">
+                        {ovIdx > 0 && <span className="text-white/40 px-1 font-bold">|</span>}
+                        {over.map((b, bIdx) => (
+                          <span
+                            key={bIdx}
+                            className={`px-1.5 py-0.5 rounded-sm font-semibold ${
+                              b.toUpperCase().startsWith('W') && !b.toUpperCase().startsWith('WD')
+                                ? 'bg-[#9E2A2B] text-white'
+                                : b === '6'
+                                  ? 'bg-[#D9A441] text-[#141E1A]'
+                                  : b === '4'
+                                    ? 'bg-[#1D6B4A] text-white'
+                                    : 'bg-white/15 text-white'
+                            }`}
+                          >
+                            {b}
+                          </span>
+                        ))}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Players on Crease Selector (Both Admin & Scorer) */}
+              <div className="p-3.5 bg-[#F6F8F6] border border-[#DCE3DE] rounded-md space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <label className="text-[11px] text-[#4B5B54] space-y-1">
+                    <span>Striker Name</span>
+                    <input
+                      list="batting-players-list"
+                      disabled={busy}
+                      value={draftLive.strikerName}
+                      onChange={(e) =>
+                        setDraftLive({ ...draftLive, strikerName: e.target.value })
+                      }
+                      placeholder="Select or type striker"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                    />
+                  </label>
+                  <label className="text-[11px] text-[#4B5B54] space-y-1">
+                    <span>Non-Striker Name</span>
+                    <input
+                      list="batting-players-list"
+                      disabled={busy}
+                      value={draftLive.nonStrikerName}
+                      onChange={(e) =>
+                        setDraftLive({ ...draftLive, nonStrikerName: e.target.value })
+                      }
+                      placeholder="Select or type non-striker"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                    />
+                  </label>
+                  <label className="text-[11px] text-[#4B5B54] space-y-1">
+                    <span>Bowler Name</span>
+                    <input
+                      list="bowling-players-list"
+                      disabled={busy}
+                      value={draftLive.bowlerName}
+                      onChange={(e) =>
+                        setDraftLive({ ...draftLive, bowlerName: e.target.value })
+                      }
+                      placeholder="Select or type bowler"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                    />
+                  </label>
+                </div>
+                <datalist id="batting-players-list">
+                  {battingNameOptions.map((p) => (
+                    <option key={p.id} value={p.name} />
+                  ))}
+                </datalist>
+                <datalist id="bowling-players-list">
+                  {bowlingNameOptions.map((p) => (
+                    <option key={p.id} value={p.name} />
+                  ))}
+                </datalist>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSavePlayersOnCrease()}
+                    className="px-3 py-1.5 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-50 cursor-pointer"
+                  >
+                    Save Player Names
+                  </button>
+                  <span className="text-[11px] text-[#4B5B54]">
+                    Format: <strong className="text-[#141E1A]">{draftLive.format}</strong> (from scheduled match)
+                  </span>
+                </div>
               </div>
 
               <input
@@ -1961,22 +2535,23 @@ export function TeamManagerDrawer({
                 value={commentaryInput}
                 onChange={(e) => setCommentaryInput(e.target.value)}
                 disabled={!canScorer}
-                placeholder="Optional ball commentary note"
+                placeholder="Optional ball commentary note (auto-generated if left blank)"
                 className="w-full px-3 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
               />
 
+              {/* Primary Ball Scoring Buttons */}
               <div className="grid grid-cols-5 gap-2">
                 {(['0', '1', '2', '3', '4', '6', 'W', 'Wd', 'Nb'] as const).map((ball) => (
                   <button
                     key={ball}
                     type="button"
                     disabled={!canScorer || busy}
-                    onClick={() => applyBall(ball)}
+                    onClick={() => void applyBall(ball)}
                     className={`py-2.5 text-sm font-mono font-semibold rounded-md border cursor-pointer disabled:opacity-40 ${
                       ball === 'W'
-                        ? 'bg-[#9E2A2B] border-[#9E2A2B] text-white'
+                        ? 'bg-[#9E2A2B] border-[#9E2A2B] text-white hover:opacity-90'
                         : ball === '4' || ball === '6'
-                          ? 'bg-[#124E36] border-[#124E36] text-white'
+                          ? 'bg-[#124E36] border-[#124E36] text-white hover:bg-[#0D3C2A]'
                           : 'bg-white border-[#DCE3DE] text-[#141E1A] hover:bg-[#F1F4F2]'
                     }`}
                   >
@@ -1984,6 +2559,193 @@ export function TeamManagerDrawer({
                   </button>
                 ))}
               </div>
+
+              {/* Addition by Run / Extra Runs Option */}
+              <div className="p-3.5 rounded-md border border-[#DCE3DE] bg-[#FAFBF9] space-y-2.5">
+                <p className="text-xs font-medium text-[#141E1A]">
+                  Addition by Run (Extra / Overthrow / Wd+R / Nb+R)
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    disabled={busy}
+                    value={extraKind}
+                    onChange={(e) => setExtraKind(e.target.value as 'run' | 'Wd' | 'Nb')}
+                    className="px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                  >
+                    <option value="run">Runs (+R)</option>
+                    <option value="Wd">Wide + Runs (Wd+R)</option>
+                    <option value="Nb">No Ball + Runs (Nb+R)</option>
+                  </select>
+                  {[1, 2, 3, 4, 5, 6].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleAddExtraRuns(extraKind, n)}
+                      className="px-2.5 py-1.5 text-xs font-mono font-semibold bg-white border border-[#CBD5CE] rounded-md text-[#141E1A] hover:border-[#124E36] hover:text-[#124E36] cursor-pointer disabled:opacity-40"
+                    >
+                      +{n}
+                    </button>
+                  ))}
+                  <div className="inline-flex items-center gap-1.5 ml-auto">
+                    <input
+                      type="number"
+                      min={0}
+                      max={12}
+                      disabled={busy}
+                      value={extraRunsInput}
+                      onChange={(e) => setExtraRunsInput(e.target.value)}
+                      className="w-16 px-2 py-1.5 text-xs font-mono bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleAddExtraRuns(extraKind, Number(extraRunsInput) || 0)}
+                      className="px-3 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] cursor-pointer disabled:opacity-40"
+                    >
+                      Add Runs
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Inline Wicket Details Panel (with auto-commentary sentence) */}
+              {wicketOpen && (
+                <form
+                  onSubmit={handleConfirmWicket}
+                  className="p-4 rounded-md border border-[#EFC6C6] bg-[#FDF2F2] space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-[#9E2A2B]">
+                      Record Wicket Details (Auto Commentary)
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setWicketOpen(false)}
+                      className="text-xs text-[#9E2A2B] hover:underline cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="text-[11px] text-[#4B5B54] space-y-1">
+                      <span>Out Type</span>
+                      <select
+                        value={wicketType}
+                        onChange={(e) => {
+                          setWicketType(e.target.value as WicketType);
+                          setWicketCommTouched(false);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
+                      >
+                        <option value="caught">Caught</option>
+                        <option value="bowled">Bowled</option>
+                        <option value="stumped">Stumped</option>
+                        <option value="run-out">Run Out</option>
+                        <option value="lbw">LBW</option>
+                      </select>
+                    </label>
+                    <label className="text-[11px] text-[#4B5B54] space-y-1">
+                      <span>Batter Out</span>
+                      <select
+                        value={wicketDismissedSide}
+                        onChange={(e) => {
+                          setWicketDismissedSide(e.target.value as 'striker' | 'nonStriker');
+                          setWicketCommTouched(false);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
+                      >
+                        <option value="striker">Striker: {draftLive.strikerName}</option>
+                        <option value="nonStriker">Non-Striker: {draftLive.nonStrikerName}</option>
+                      </select>
+                    </label>
+                    <label className="text-[11px] text-[#4B5B54] space-y-1">
+                      <span>Wicket Taken By (Bowler)</span>
+                      <input
+                        list="bowling-players-list"
+                        value={wicketBowler}
+                        onChange={(e) => {
+                          setWicketBowler(e.target.value);
+                          setWicketCommTouched(false);
+                        }}
+                        placeholder="Bowler name"
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
+                      />
+                    </label>
+                    {(wicketType === 'caught' ||
+                      wicketType === 'stumped' ||
+                      wicketType === 'run-out') && (
+                      <label className="text-[11px] text-[#4B5B54] space-y-1">
+                        <span>
+                          {wicketType === 'caught'
+                            ? 'Catch Taken By'
+                            : wicketType === 'stumped'
+                              ? 'Stumped By (WK)'
+                              : 'Run Out By (Fielder)'}
+                        </span>
+                        <input
+                          list="bowling-players-list"
+                          value={wicketFielder}
+                          onChange={(e) => {
+                            setWicketFielder(e.target.value);
+                            setWicketCommTouched(false);
+                          }}
+                          placeholder="Select or type fielder"
+                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
+                        />
+                      </label>
+                    )}
+                    <label className="text-[11px] text-[#4B5B54] space-y-1">
+                      <span>Next Batter Coming In</span>
+                      <input
+                        list="batting-players-list"
+                        value={wicketNextBatter}
+                        onChange={(e) => setWicketNextBatter(e.target.value)}
+                        placeholder="Optional next batter"
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
+                      />
+                    </label>
+                    {wicketType === 'run-out' && (
+                      <label className="text-[11px] text-[#4B5B54] space-y-1">
+                        <span>Runs Completed Before Out</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={6}
+                          value={wicketRuns}
+                          onChange={(e) => {
+                            setWicketRuns(e.target.value);
+                            setWicketCommTouched(false);
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  <label className="block text-[11px] text-[#4B5B54] space-y-1">
+                    <span>Auto-Generated Commentary Sentence (editable)</span>
+                    <textarea
+                      rows={2}
+                      value={wicketCommentary}
+                      onChange={(e) => {
+                        setWicketCommTouched(true);
+                        setWicketCommentary(e.target.value);
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="px-4 py-2 text-xs font-medium bg-[#9E2A2B] text-white rounded-md hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                  >
+                    Confirm &amp; Record Wicket
+                  </button>
+                </form>
+              )}
 
               {isAdmin && (
                 <>
@@ -2005,14 +2767,11 @@ export function TeamManagerDrawer({
                       </select>
                     </label>
                     <label className="text-xs text-[#4B5B54] space-y-1">
-                      <span>Format</span>
+                      <span>Format (from scheduled match)</span>
                       <select
                         value={draftLive.format}
-                        disabled={busy}
-                        onChange={(e) =>
-                          setDraftLive({ ...draftLive, format: e.target.value as MatchFormat })
-                        }
-                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
+                        disabled
+                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#64756D] bg-[#EEF2EF] cursor-not-allowed"
                       >
                         <option value="Overarm">Overarm</option>
                         <option value="Underarm">Underarm</option>
@@ -2048,28 +2807,6 @@ export function TeamManagerDrawer({
                         className="w-full px-2.5 py-2 text-sm font-mono border border-[#DCE3DE] rounded-md text-[#141E1A]"
                       />
                     </label>
-                    <label className="text-xs text-[#4B5B54] space-y-1">
-                      <span>Striker</span>
-                      <input
-                        disabled={busy}
-                        value={draftLive.strikerName}
-                        onChange={(e) =>
-                          setDraftLive({ ...draftLive, strikerName: e.target.value })
-                        }
-                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
-                      />
-                    </label>
-                    <label className="text-xs text-[#4B5B54] space-y-1">
-                      <span>Bowler</span>
-                      <input
-                        disabled={busy}
-                        value={draftLive.bowlerName}
-                        onChange={(e) =>
-                          setDraftLive({ ...draftLive, bowlerName: e.target.value })
-                        }
-                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
-                      />
-                    </label>
                     <label className="col-span-2 text-xs text-[#4B5B54] space-y-1">
                       <span>Status Note</span>
                       <input
@@ -2101,6 +2838,17 @@ export function TeamManagerDrawer({
                     >
                       Save Score Details
                     </button>
+                    {draftLive.activeMatchId && draftLive.status !== 'completed' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleCompleteActiveMatch()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-40 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Complete Match &amp; Sync Stats
+                      </button>
+                    )}
                     {!confirmResetLive ? (
                       <button
                         type="button"
@@ -2153,6 +2901,7 @@ export function TeamManagerDrawer({
               defaultLeagueName={profile.name}
               teams={teams}
               existingPlayers={players}
+              existingMatches={matches}
               archives={auctionArchives}
               busy={busy}
               setBusy={setBusy}
@@ -2171,7 +2920,7 @@ export function TeamManagerDrawer({
             />
           )}
 
-          {/* 7. USERS & ACCESS (Admin only) */}
+          {/* 8. USERS & ACCESS (Admin only) */}
           {tab === 'users' && isAdmin && (
             <UsersAccessTab
               users={appUsers}
@@ -2183,6 +2932,139 @@ export function TeamManagerDrawer({
             </div>
           </div>
         </>
+      )}
+
+      {/* Toss Modal when starting a scheduled match live */}
+      {tossFixture && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setTossFixture(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Match Toss"
+        >
+          <form
+            onSubmit={handleConfirmStartLive}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-xl border border-[#DCE3DE] p-5 sm:p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#DCE3DE] pb-3">
+              <div>
+                <p className="text-xs font-medium text-[#124E36] flex items-center gap-1">
+                  <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
+                  Pre-Match Toss
+                </p>
+                <h3 className="font-display text-xl font-bold text-[#141E1A]">
+                  {tossFixture.teamAName} vs {tossFixture.teamBName}
+                </h3>
+                <p className="text-xs text-[#4B5B54]">
+                  {tossFixture.format} · {tossFixture.overs} overs · {tossFixture.venue}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTossFixture(null)}
+                aria-label="Close toss popup"
+                className="p-1.5 text-[#4B5B54] hover:text-[#141E1A] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-[#4B5B54] space-y-1">
+                <span>Who won the toss?</span>
+                <select
+                  value={tossWinnerId}
+                  onChange={(e) => setTossWinnerId(e.target.value)}
+                  className="w-full px-2.5 py-2 text-sm bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                >
+                  <option value={tossFixture.teamAId}>{tossFixture.teamAName}</option>
+                  <option value={tossFixture.teamBId}>{tossFixture.teamBName}</option>
+                </select>
+              </label>
+
+              <label className="text-xs text-[#4B5B54] space-y-1">
+                <span>Decided to</span>
+                <select
+                  value={tossDecision}
+                  onChange={(e) => setTossDecision(e.target.value as 'bat' | 'bowl')}
+                  className="w-full px-2.5 py-2 text-sm bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                >
+                  <option value="bat">Bat First</option>
+                  <option value="bowl">Bowl First</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="space-y-2.5 pt-2 border-t border-[#EDF1EE]">
+              <p className="text-xs font-medium text-[#141E1A]">
+                Opening Players ({tossBatIsA ? tossFixture.teamAName : tossFixture.teamBName} batting first)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="text-[11px] text-[#4B5B54] space-y-1">
+                  <span>Striker</span>
+                  <input
+                    list="toss-bat-list"
+                    value={tossStriker}
+                    onChange={(e) => setTossStriker(e.target.value)}
+                    placeholder="Opening striker"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                  />
+                </label>
+                <label className="text-[11px] text-[#4B5B54] space-y-1">
+                  <span>Non-Striker</span>
+                  <input
+                    list="toss-bat-list"
+                    value={tossNonStriker}
+                    onChange={(e) => setTossNonStriker(e.target.value)}
+                    placeholder="Opening non-striker"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                  />
+                </label>
+              </div>
+              <label className="block text-[11px] text-[#4B5B54] space-y-1">
+                <span>Opening Bowler ({tossBatIsA ? tossFixture.teamBName : tossFixture.teamAName})</span>
+                <input
+                  list="toss-bowl-list"
+                  value={tossBowler}
+                  onChange={(e) => setTossBowler(e.target.value)}
+                  placeholder="Opening bowler"
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                />
+              </label>
+              <datalist id="toss-bat-list">
+                {tossBatOptions.map((p) => (
+                  <option key={p.id} value={p.name} />
+                ))}
+              </datalist>
+              <datalist id="toss-bowl-list">
+                {tossBowlOptions.map((p) => (
+                  <option key={p.id} value={p.name} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setTossFixture(null)}
+                className="px-3.5 py-2 text-xs font-medium border border-[#DCE3DE] rounded-md text-[#4B5B54] hover:text-[#141E1A] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer"
+              >
+                <Radio className="w-3.5 h-3.5" aria-hidden="true" />
+                Start Live Match
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

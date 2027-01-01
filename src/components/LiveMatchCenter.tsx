@@ -1,16 +1,20 @@
-import { useState } from 'react';
-import { Activity, Clock, MapPin } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Activity, Clock, MapPin, Trophy } from 'lucide-react';
 import {
   calcEconomy,
   calcRequiredRunRate,
   calcRunRate,
   calcStrikeRate,
   formatOvers,
+  groupOutcomesByOver,
 } from '../lib/cricketService';
-import type { LiveScore } from '../types/cricket';
+import { PlayerAvatar } from './PlayerAvatar';
+import type { LiveScore, MatchDelivery, Player } from '../types/cricket';
 
 interface LiveMatchCenterProps {
   live: LiveScore;
+  players: Player[];
+  deliveries: MatchDelivery[];
   isLiveSynced: boolean;
   onOpenSchedule: () => void;
   canSchedule?: boolean;
@@ -20,6 +24,8 @@ type ScoreTab = 'scorecard' | 'commentary' | 'info';
 
 export function LiveMatchCenter({
   live,
+  players,
+  deliveries,
   isLiveSynced,
   onOpenSchedule,
   canSchedule = false,
@@ -34,11 +40,40 @@ export function LiveMatchCenter({
   const runsNeeded = Math.max(0, live.target - live.runs);
   const bowlerOvers = formatOvers(live.bowlerLegalBalls);
 
+  const playerPhotoMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of players) {
+      const key = p.name.trim().toLowerCase();
+      if (key && p.photoUrl) {
+        map.set(key, p.photoUrl);
+      }
+    }
+    return map;
+  }, [players]);
+
+  const photoFor = (name: string) => playerPhotoMap.get(name.trim().toLowerCase()) ?? '';
+
+  const overGroups = useMemo(() => {
+    if (deliveries.length > 0) {
+      return groupOutcomesByOver(
+        deliveries.map((d) => ({ outcome: d.outcome, isLegal: d.isLegal }))
+      );
+    }
+    return groupOutcomesByOver(live.recentBalls.map((b) => ({ outcome: b })));
+  }, [deliveries, live.recentBalls]);
+
+  const orderedDeliveries = useMemo(
+    () => [...deliveries].sort((a, b) => b.seq - a.seq),
+    [deliveries]
+  );
+
   const ballBadgeClass = (ball: string) => {
     const clean = ball.toUpperCase();
-    if (clean === 'W') return 'bg-[#9E2A2B] text-white border-[#B93A3B]';
+    if (clean === 'W' || clean.startsWith('W+')) return 'bg-[#9E2A2B] text-white border-[#B93A3B]';
     if (clean === '6') return 'bg-[#D9A441] text-[#141E1A] border-[#E4B85E]';
     if (clean === '4') return 'bg-[#1D6B4A] text-white border-[#27825B]';
+    if (clean.startsWith('WD') || clean.startsWith('NB'))
+      return 'bg-[#3B4E44] text-[#F5DF9A] border-[#597164]';
     return 'bg-white/10 text-[#E5EDE8] border-white/15';
   };
 
@@ -72,6 +107,13 @@ export function LiveMatchCenter({
             <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
               {live.matchTitle}
             </h2>
+
+            {!isStandby && live.tossSummary && (
+              <p className="inline-flex items-center gap-1.5 text-xs text-[#E4B85E] font-medium">
+                <Trophy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{live.tossSummary}</span>
+              </p>
+            )}
           </div>
 
           {!isStandby && (
@@ -83,7 +125,7 @@ export function LiveMatchCenter({
               {(
                 [
                   { id: 'scorecard', label: 'Scorecard' },
-                  { id: 'commentary', label: 'Ball-by-Ball' },
+                  { id: 'commentary', label: `Ball-by-Ball (${deliveries.length || live.commentaryLog.length})` },
                   { id: 'info', label: 'Match Info' },
                 ] as const
               ).map((item) => (
@@ -111,7 +153,7 @@ export function LiveMatchCenter({
             <div className="space-y-2 max-w-xl">
               <p className="text-base text-[#E5EDE8]">{live.statusNote}</p>
               <p className="text-xs text-[#9AB6A6]">
-                Once a fixture is created under Schedule, click <strong className="text-white">Start Live</strong> to broadcast real-time ball-by-ball updates to every viewer.
+                Once a fixture is created under Schedule, click <strong className="text-white">Start Live</strong> to record the toss and broadcast real-time ball-by-ball updates to every viewer.
               </p>
             </div>
             {canSchedule && (
@@ -193,7 +235,17 @@ export function LiveMatchCenter({
                     <tbody className="divide-y divide-white/10 text-sm">
                       <tr>
                         <td className="py-3 pr-4 font-medium text-white">
-                          {live.strikerName} <span className="text-[#E4B85E]">*</span>
+                          <div className="flex items-center gap-2.5">
+                            <PlayerAvatar
+                              name={live.strikerName}
+                              photoUrl={photoFor(live.strikerName)}
+                              size="sm"
+                              dark
+                            />
+                            <span className="truncate">
+                              {live.strikerName} <span className="text-[#E4B85E]">*</span>
+                            </span>
+                          </div>
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-white">
                           {live.strikerRuns}
@@ -213,7 +265,15 @@ export function LiveMatchCenter({
                       </tr>
                       <tr>
                         <td className="py-3 pr-4 font-medium text-[#E5EDE8]">
-                          {live.nonStrikerName}
+                          <div className="flex items-center gap-2.5">
+                            <PlayerAvatar
+                              name={live.nonStrikerName}
+                              photoUrl={photoFor(live.nonStrikerName)}
+                              size="sm"
+                              dark
+                            />
+                            <span className="truncate">{live.nonStrikerName}</span>
+                          </div>
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-white">
                           {live.nonStrikerRuns}
@@ -250,7 +310,17 @@ export function LiveMatchCenter({
                     </thead>
                     <tbody className="text-sm">
                       <tr>
-                        <td className="py-3 pr-4 font-medium text-white">{live.bowlerName}</td>
+                        <td className="py-3 pr-4 font-medium text-white">
+                          <div className="flex items-center gap-2.5">
+                            <PlayerAvatar
+                              name={live.bowlerName}
+                              photoUrl={photoFor(live.bowlerName)}
+                              size="sm"
+                              dark
+                            />
+                            <span className="truncate">{live.bowlerName}</span>
+                          </div>
+                        </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
                           {bowlerOvers}
                         </td>
@@ -274,22 +344,34 @@ export function LiveMatchCenter({
                 <div className="lg:col-span-5 flex flex-col justify-between gap-6">
                   <div>
                     <h3 className="font-display text-lg font-bold tracking-wide text-white mb-4">
-                      Recent Deliveries
+                      Deliveries Over-wise
                     </h3>
-                    <div className="flex flex-wrap gap-2">
-                      {live.recentBalls.length === 0 ? (
-                        <p className="text-sm text-[#9AB6A6]">No deliveries recorded yet.</p>
-                      ) : (
-                        live.recentBalls.map((ball, idx) => (
-                          <span
-                            key={`${ball}-${idx}`}
-                            className={`inline-flex items-center justify-center w-9 h-9 rounded-sm border font-mono text-xs font-semibold tabular-nums ${ballBadgeClass(ball)}`}
-                          >
-                            {ball}
-                          </span>
-                        ))
-                      )}
-                    </div>
+                    {overGroups.length === 0 ? (
+                      <p className="text-sm text-[#9AB6A6]">No deliveries recorded yet.</p>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-y-3 gap-x-1.5">
+                        {overGroups.map((over, overIdx) => (
+                          <div key={`ov-${overIdx}`} className="inline-flex items-center gap-1.5">
+                            {overIdx > 0 && (
+                              <span
+                                className="text-white/40 font-mono text-lg font-light px-1.5 select-none"
+                                aria-label="Over separator"
+                              >
+                                |
+                              </span>
+                            )}
+                            {over.map((ball, ballIdx) => (
+                              <span
+                                key={`ov-${overIdx}-${ballIdx}`}
+                                className={`inline-flex items-center justify-center min-w-[2.1rem] h-8 px-1.5 rounded-sm border font-mono text-[11px] font-semibold tabular-nums ${ballBadgeClass(ball)}`}
+                              >
+                                {ball}
+                              </span>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-6 border-t border-white/12 space-y-2">
@@ -301,11 +383,61 @@ export function LiveMatchCenter({
             )}
 
             {tab === 'commentary' && (
-              <div className="pt-8 space-y-3 max-w-3xl">
-                <h3 className="font-display text-lg font-bold tracking-wide text-white mb-4">
-                  Recent Ball-by-Ball Log
-                </h3>
-                {live.commentaryLog.length === 0 ? (
+              <div className="pt-8 space-y-4 max-w-4xl">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="font-display text-lg font-bold tracking-wide text-white">
+                    Full Ball-by-Ball Tally
+                  </h3>
+                  <span className="text-xs font-mono text-[#9AB6A6]">
+                    {orderedDeliveries.length > 0
+                      ? `${orderedDeliveries.length} deliveries recorded`
+                      : `${live.commentaryLog.length} log entries`}
+                  </span>
+                </div>
+
+                {orderedDeliveries.length > 0 ? (
+                  <ul className="divide-y divide-white/10">
+                    {orderedDeliveries.map((d) => (
+                      <li
+                        key={d.id}
+                        className="py-3.5 flex items-start gap-3 text-sm text-[#E5EDE8]"
+                      >
+                        <span className="font-mono text-xs text-[#9AB6A6] w-10 pt-1 shrink-0 tabular-nums">
+                          {d.overLabel}
+                        </span>
+                        <span
+                          className={`inline-flex items-center justify-center min-w-[2.25rem] h-7 px-1.5 rounded-sm border font-mono text-[11px] font-semibold tabular-nums shrink-0 ${ballBadgeClass(d.outcome)}`}
+                        >
+                          {d.outcome}
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#B8CEC1]">
+                            <span className="inline-flex items-center gap-1.5">
+                              <PlayerAvatar
+                                name={d.bowlerName}
+                                photoUrl={photoFor(d.bowlerName)}
+                                size="xs"
+                                dark
+                              />
+                              <span className="text-white font-medium">{d.bowlerName}</span>
+                            </span>
+                            <span>to</span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <PlayerAvatar
+                                name={d.strikerName}
+                                photoUrl={photoFor(d.strikerName)}
+                                size="xs"
+                                dark
+                              />
+                              <span className="text-white font-medium">{d.strikerName}</span>
+                            </span>
+                          </div>
+                          <p className="text-sm text-[#E5EDE8] leading-relaxed">{d.commentary}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : live.commentaryLog.length === 0 ? (
                   <p className="text-sm text-[#9AB6A6]">No commentary entries yet.</p>
                 ) : (
                   <ul className="divide-y divide-white/10">
@@ -320,7 +452,16 @@ export function LiveMatchCenter({
             )}
 
             {tab === 'info' && (
-              <div className="pt-8 grid grid-cols-1 sm:grid-cols-3 gap-8">
+              <div className="pt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+                <div className="space-y-1.5">
+                  <p className="inline-flex items-center gap-1.5 text-xs text-[#9AB6A6]">
+                    <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
+                    Toss
+                  </p>
+                  <p className="text-base font-medium text-white">
+                    {live.tossSummary || 'Not recorded'}
+                  </p>
+                </div>
                 <div className="space-y-1.5">
                   <p className="inline-flex items-center gap-1.5 text-xs text-[#9AB6A6]">
                     <MapPin className="w-3.5 h-3.5" aria-hidden="true" />

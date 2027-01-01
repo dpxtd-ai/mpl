@@ -165,6 +165,7 @@ service cloud.firestore {
         'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
         'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
         'catches', 'isCaptain', 'recentScores', 'bio',
+        'inCurrentAuction', 'rank', 'leagueStats',
         'isPublic', 'updatedBy', 'updatedAt'
       ])
       && isShortString(data.name, 2, 80)
@@ -196,6 +197,9 @@ service cloud.firestore {
       && data.recentScores.size() <= 8
       && (data.recentScores.size() == 0 || data.recentScores[0] is number)
       && isShortString(data.bio, 0, 500)
+      && (!('inCurrentAuction' in data) || data.inCurrentAuction is bool)
+      && (!('rank' in data) || isNumberInRange(data.rank, 0, 10000))
+      && (!('leagueStats' in data) || (data.leagueStats is list && data.leagueStats.size() <= 40 && (data.leagueStats.size() == 0 || data.leagueStats[0] is map)))
       && data.isPublic is bool
       && isShortString(data.updatedBy, 1, 128)
       && data.updatedBy == request.auth.uid
@@ -255,7 +259,7 @@ service cloud.firestore {
         'isPublic', 'updatedBy', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote',
+        'activeMatchId', 'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote', 'tossSummary',
         'battingTeam', 'battingShort', 'bowlingTeam', 'bowlingShort',
         'runs', 'wickets', 'legalBalls', 'oversLimit', 'target', 'inningsNumber',
         'firstInningsSummary',
@@ -265,12 +269,14 @@ service cloud.firestore {
         'recentBalls', 'lastCommentary', 'commentaryLog',
         'isPublic', 'updatedBy', 'updatedAt'
       ])
+      && (!('activeMatchId' in data) || isShortString(data.activeMatchId, 0, 128))
       && isShortString(data.matchTitle, 2, 100)
       && isShortString(data.series, 2, 80)
       && data.format in ['Overarm', 'Underarm']
       && isShortString(data.venue, 2, 120)
       && data.status in ['upcoming', 'live', 'innings-break', 'stumps', 'completed']
       && isShortString(data.statusNote, 0, 180)
+      && (!('tossSummary' in data) || isShortString(data.tossSummary, 0, 160))
       && isShortString(data.battingTeam, 2, 50)
       && isShortString(data.battingShort, 2, 6)
       && isShortString(data.bowlingTeam, 2, 50)
@@ -373,11 +379,13 @@ service cloud.firestore {
         'createdBy', 'createdAt'
       ])
       && data.keys().hasOnly([
-        'leagueName', 'archivedAtIso', 'archivedAtLabel',
-        'mappedPlayersCount', 'totalSpentPoints', 'mappings',
+        'leagueName', 'monthYear', 'format', 'archivedAtIso', 'archivedAtLabel',
+        'mappedPlayersCount', 'totalSpentPoints', 'mappings', 'matchSummaries',
         'createdBy', 'createdAt'
       ])
       && isShortString(data.leagueName, 1, 100)
+      && (!('monthYear' in data) || isShortString(data.monthYear, 0, 40))
+      && (!('format' in data) || data.format in ['Overarm', 'Underarm'])
       && isShortString(data.archivedAtIso, 10, 40)
       && isShortString(data.archivedAtLabel, 4, 80)
       && isNumberInRange(data.mappedPlayersCount, 0, 500)
@@ -385,6 +393,44 @@ service cloud.firestore {
       && data.mappings is list
       && data.mappings.size() <= 200
       && (data.mappings.size() == 0 || data.mappings[0] is map)
+      && (!('matchSummaries' in data) || (data.matchSummaries is list && data.matchSummaries.size() <= 100 && (data.matchSummaries.size() == 0 || data.matchSummaries[0] is map)))
+      && isShortString(data.createdBy, 1, 128)
+      && data.createdBy == request.auth.uid
+      && data.createdAt is timestamp
+      && data.createdAt == request.time;
+    }
+
+    function isValidMatchDelivery(data) {
+      return data.keys().hasAll([
+        'matchId', 'inningsNumber', 'overNumber', 'ballInOver', 'overLabel',
+        'outcome', 'runsAdded', 'isLegal', 'strikerName', 'nonStrikerName',
+        'bowlerName', 'wicketType', 'dismissedBatter', 'fielderName',
+        'commentary', 'seq', 'timestampIso', 'isPublic', 'createdBy', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'matchId', 'inningsNumber', 'overNumber', 'ballInOver', 'overLabel',
+        'outcome', 'runsAdded', 'isLegal', 'strikerName', 'nonStrikerName',
+        'bowlerName', 'wicketType', 'dismissedBatter', 'fielderName',
+        'commentary', 'seq', 'timestampIso', 'isPublic', 'createdBy', 'createdAt'
+      ])
+      && isShortString(data.matchId, 1, 128)
+      && isNumberInRange(data.inningsNumber, 1, 4)
+      && isNumberInRange(data.overNumber, 1, 90)
+      && isNumberInRange(data.ballInOver, 0, 30)
+      && isShortString(data.overLabel, 1, 16)
+      && isShortString(data.outcome, 1, 12)
+      && isNumberInRange(data.runsAdded, 0, 20)
+      && data.isLegal is bool
+      && isShortString(data.strikerName, 1, 80)
+      && isShortString(data.nonStrikerName, 0, 80)
+      && isShortString(data.bowlerName, 1, 80)
+      && data.wicketType in ['none', 'bowled', 'caught', 'stumped', 'run-out', 'lbw']
+      && isShortString(data.dismissedBatter, 0, 80)
+      && isShortString(data.fielderName, 0, 80)
+      && isShortString(data.commentary, 0, 240)
+      && isNumberInRange(data.seq, 0, 10000)
+      && isShortString(data.timestampIso, 10, 40)
+      && data.isPublic is bool
       && isShortString(data.createdBy, 1, 128)
       && data.createdBy == request.auth.uid
       && data.createdAt is timestamp
@@ -443,6 +489,7 @@ service cloud.firestore {
             'matches', 'innings', 'runs', 'highScore', 'battingAvg', 'strikeRate',
             'fifties', 'hundreds', 'wickets', 'bowlingAvg', 'economy', 'bestBowling',
             'catches', 'isCaptain', 'recentScores', 'bio',
+            'inCurrentAuction', 'rank', 'leagueStats',
             'isPublic', 'updatedBy', 'updatedAt'
           ])) ||
           (canManageAuction()
@@ -479,7 +526,7 @@ service cloud.firestore {
         && isValidLiveScore(incoming())
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote',
+            'activeMatchId', 'matchTitle', 'series', 'format', 'venue', 'status', 'statusNote', 'tossSummary',
             'battingTeam', 'battingShort', 'bowlingTeam', 'bowlingShort',
             'runs', 'wickets', 'legalBalls', 'oversLimit', 'target', 'inningsNumber',
             'firstInningsSummary',
@@ -575,6 +622,14 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(archiveId) && isAdmin();
+    }
+
+    match /matchDeliveries/{deliveryId} {
+      allow get: if isValidId(deliveryId) && (existing().isPublic == true || isAdmin());
+      allow list: if existing().isPublic == true || isAdmin();
+      allow create: if isValidId(deliveryId) && isValidMatchDelivery(incoming()) && canManageScorer();
+      allow update: if isValidId(deliveryId) && isAdmin() && isValidMatchDelivery(incoming());
+      allow delete: if isValidId(deliveryId) && isAdmin();
     }
   }
 }

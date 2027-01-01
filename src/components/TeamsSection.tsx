@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ChevronDown, User } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
+import { PlayerAvatar } from './PlayerAvatar';
 import type { Player, Team } from '../types/cricket';
 
 interface TeamsSectionProps {
@@ -136,24 +137,16 @@ export function TeamsSection({
                                 className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:text-[#124E36] transition-colors cursor-pointer"
                               >
                                 <div className="flex items-center gap-3 min-w-0">
-                                  {player.photoUrl ? (
-                                    <img
-                                      src={player.photoUrl}
-                                      alt={player.name}
-                                      referrerPolicy="no-referrer"
-                                      className="w-8 h-8 rounded-sm object-cover shrink-0 bg-[#E9EEEA]"
-                                    />
-                                  ) : (
-                                    <span className="w-8 h-8 rounded-sm bg-[#EEF2EF] inline-flex items-center justify-center text-[#4B5B54] shrink-0">
-                                      <User className="w-4 h-4" aria-hidden="true" />
-                                    </span>
-                                  )}
+                                  <PlayerAvatar name={player.name} photoUrl={player.photoUrl} size="sm" />
                                   <div className="min-w-0">
                                     <p className="text-sm font-medium text-[#141E1A] truncate">
                                       {player.name}
                                     </p>
                                     <p className="text-xs text-[#4B5B54] capitalize">
-                                      {player.role} · #{player.jerseyNumber}
+                                      {player.role} · #{player.jerseyNumber} ·{' '}
+                                      <span className="font-mono text-[#124E36]">
+                                        Rank {(player.rank ?? 0) > 0 ? `#${player.rank}` : '0'}
+                                      </span>
                                     </p>
                                   </div>
                                 </div>

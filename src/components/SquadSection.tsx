@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ArrowUpDown, Search, User } from 'lucide-react';
+import { ArrowUpDown, Search } from 'lucide-react';
+import { PlayerAvatar } from './PlayerAvatar';
 import type { AuctionStatus, Player, PlayerRole, Team } from '../types/cricket';
 
 interface SquadSectionProps {
@@ -12,7 +13,8 @@ interface SquadSectionProps {
 
 type RoleFilter = 'all' | PlayerRole;
 type StatusFilter = 'all' | AuctionStatus;
-type SortField = 'runs' | 'battingAvg' | 'wickets' | 'soldPoints' | 'basePoints';
+type PoolFilter = 'all' | 'current';
+type SortField = 'rank' | 'runs' | 'battingAvg' | 'wickets' | 'soldPoints' | 'basePoints';
 
 const ROLE_LABELS: Record<PlayerRole, string> = {
   batter: 'Batter',
@@ -30,15 +32,17 @@ export function SquadSection({
 }: SquadSectionProps) {
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [poolFilter, setPoolFilter] = useState<PoolFilter>('all');
   const [teamFilter, setTeamFilter] = useState<string>('all');
   const [queryText, setQueryText] = useState('');
-  const [sortBy, setSortBy] = useState<SortField>('soldPoints');
-  const [sortDesc, setSortDesc] = useState(true);
+  const [sortBy, setSortBy] = useState<SortField>('rank');
+  const [sortDesc, setSortDesc] = useState(false);
 
   const filteredPlayers = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     return players
       .filter((p) => {
+        if (poolFilter === 'current' && p.inCurrentAuction === false) return false;
         if (roleFilter !== 'all' && p.role !== roleFilter) return false;
         if (statusFilter !== 'all' && p.auctionStatus !== statusFilter) return false;
         if (teamFilter !== 'all' && p.teamId !== teamFilter) return false;
@@ -51,17 +55,29 @@ export function SquadSection({
         );
       })
       .sort((a, b) => {
+        if (sortBy === 'rank') {
+          const ra = a.rank ?? 0;
+          const rb = b.rank ?? 0;
+          // Push rank 0 (new/unranked) below ranked performers when ascending (#1 first)
+          if (!sortDesc) {
+            if (ra === 0 && rb === 0) return a.name.localeCompare(b.name);
+            if (ra === 0) return 1;
+            if (rb === 0) return -1;
+            return ra - rb;
+          }
+          return rb - ra;
+        }
         const diff = a[sortBy] - b[sortBy];
         return sortDesc ? -diff : diff;
       });
-  }, [players, roleFilter, statusFilter, teamFilter, queryText, sortBy, sortDesc]);
+  }, [players, poolFilter, roleFilter, statusFilter, teamFilter, queryText, sortBy, sortDesc]);
 
   const handleSort = (field: SortField) => {
     if (sortBy === field) {
       setSortDesc((prev) => !prev);
     } else {
       setSortBy(field);
-      setSortDesc(true);
+      setSortDesc(field !== 'rank');
     }
   };
 
@@ -70,17 +86,17 @@ export function SquadSection({
       <div className="max-w-[1200px] mx-auto px-6 py-16 lg:py-20 space-y-10">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
-            <p className="text-xs font-medium text-[#4B5B54]">Auction Pool & Statistics</p>
+            <p className="text-xs font-medium text-[#4B5B54]">Auction Pool, Rankings &amp; Statistics</p>
             <h2 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[#141E1A]">
               Registered Players
             </h2>
             <p className="text-sm sm:text-base text-[#4B5B54]">
-              Players registered for the auction along with photos, base points, winning team mapping, and match statistics.
+              Click any player for overall match averages and league-wise history. Top performers start at Rank #1; newly uploaded players start at Rank 0.
             </p>
           </div>
           <div className="flex items-center gap-4">
             <p className="text-xs font-mono tabular-nums text-[#4B5B54] whitespace-nowrap">
-              {players.length} registered
+              {filteredPlayers.length} of {players.length} players
             </p>
             {canRegister && (
               <button
@@ -97,6 +113,28 @@ export function SquadSection({
         {/* Filter Controls */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1 p-1 bg-[#E9EEEA] rounded-md">
+              {(
+                [
+                  { id: 'all', label: 'All Players' },
+                  { id: 'current', label: 'Current Auction' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setPoolFilter(tab.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    poolFilter === tab.id
+                      ? 'bg-white text-[#141E1A] shadow-sm'
+                      : 'text-[#4B5B54] hover:text-[#141E1A]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex flex-wrap items-center gap-1 p-1 bg-[#E9EEEA] rounded-md">
               {(
                 [
@@ -191,10 +229,20 @@ export function SquadSection({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[780px]">
+              <table className="w-full text-left border-collapse min-w-[840px]">
                 <thead>
                   <tr className="border-b border-[#DCE3DE] bg-[#FAFBF9] text-xs font-medium text-[#4B5B54]">
-                    <th className="py-3.5 pl-5 pr-4">Player</th>
+                    <th className="py-3.5 pl-5 pr-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSort('rank')}
+                        className={`inline-flex items-center gap-1 hover:text-[#141E1A] cursor-pointer whitespace-nowrap ${sortBy === 'rank' ? 'text-[#124E36] font-semibold' : ''}`}
+                      >
+                        <span>Rank</span>
+                        <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    </th>
+                    <th className="py-3.5 px-3">Player</th>
                     <th className="py-3.5 px-3">Role</th>
                     <th className="py-3.5 px-3">Auction Status</th>
                     <th className="py-3.5 px-3 text-right">
@@ -252,75 +300,84 @@ export function SquadSection({
                 <tbody className="divide-y divide-[#EDF1EE] text-sm">
                   {filteredPlayers.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-10 text-center text-[#4B5B54]">
+                      <td colSpan={9} className="py-10 text-center text-[#4B5B54]">
                         No players match your current filter.
                       </td>
                     </tr>
                   ) : (
-                    filteredPlayers.map((p) => (
-                      <tr
-                        key={p.id}
-                        onClick={() => onSelectPlayer(p)}
-                        className="hover:bg-[#F3F6F4] transition-colors cursor-pointer"
-                      >
-                        <td className="py-3.5 pl-5 pr-4">
-                          <div className="flex items-center gap-3">
-                            {p.photoUrl ? (
-                              <img
-                                src={p.photoUrl}
-                                alt={p.name}
-                                referrerPolicy="no-referrer"
-                                className="w-9 h-9 rounded-sm object-cover shrink-0 bg-[#E9EEEA]"
-                              />
+                    filteredPlayers.map((p) => {
+                      const rank = p.rank ?? 0;
+                      return (
+                        <tr
+                          key={p.id}
+                          onClick={() => onSelectPlayer(p)}
+                          className="hover:bg-[#F3F6F4] transition-colors cursor-pointer"
+                        >
+                          <td className="py-3.5 pl-5 pr-2 font-mono tabular-nums text-xs whitespace-nowrap">
+                            {rank > 0 ? (
+                              <span
+                                className={
+                                  rank === 1
+                                    ? 'font-bold text-[#9C6F19]'
+                                    : 'font-semibold text-[#124E36]'
+                                }
+                              >
+                                #{rank}
+                              </span>
                             ) : (
-                              <span className="w-9 h-9 rounded-sm bg-[#EEF2EF] inline-flex items-center justify-center text-[#4B5B54] shrink-0">
-                                <User className="w-4 h-4" aria-hidden="true" />
-                              </span>
+                              <span className="text-[#64756D]">0</span>
                             )}
-                            <div>
-                              <span className="font-medium text-[#141E1A] whitespace-nowrap block">
-                                {p.name}
-                                {p.isCaptain && (
-                                  <span className="ml-1.5 text-xs font-normal text-[#124E36]">
-                                    (c)
-                                  </span>
-                                )}
-                              </span>
-                              <span className="text-xs font-mono tabular-nums text-[#64756D]">
-                                #{p.jerseyNumber} · {p.battingStyle}
-                              </span>
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <div className="flex items-center gap-3">
+                              <PlayerAvatar name={p.name} photoUrl={p.photoUrl} size="md" />
+                              <div>
+                                <span className="font-medium text-[#141E1A] whitespace-nowrap block">
+                                  {p.name}
+                                  {p.isCaptain && (
+                                    <span className="ml-1.5 text-xs font-normal text-[#124E36]">
+                                      (c)
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="text-xs font-mono tabular-nums text-[#64756D]">
+                                  #{p.jerseyNumber} · {p.battingStyle}
+                                </span>
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-3 text-xs text-[#4B5B54] whitespace-nowrap">
-                          {ROLE_LABELS[p.role]}
-                        </td>
-                        <td className="py-3.5 px-3 text-xs whitespace-nowrap">
-                          {p.auctionStatus === 'sold' ? (
-                            <span className="font-medium text-[#124E36]">
-                              Sold · {p.teamName}
-                            </span>
-                          ) : (
-                            <span className="text-[#4B5B54]">Unsold · In Pool</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#4B5B54]">
-                          {p.basePoints.toLocaleString()}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono tabular-nums font-semibold text-[#141E1A]">
-                          {p.auctionStatus === 'sold' ? p.soldPoints.toLocaleString() : '—'}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#141E1A]">
-                          {p.runs.toLocaleString()}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#4B5B54]">
-                          {p.battingAvg.toFixed(1)}
-                        </td>
-                        <td className="py-3.5 pl-3 pr-5 text-right font-mono tabular-nums text-[#141E1A]">
-                          {p.wickets}
-                        </td>
-                      </tr>
-                    ))
+                          </td>
+                          <td className="py-3.5 px-3 text-xs text-[#4B5B54] whitespace-nowrap">
+                            {ROLE_LABELS[p.role]}
+                          </td>
+                          <td className="py-3.5 px-3 text-xs whitespace-nowrap">
+                            {p.auctionStatus === 'sold' ? (
+                              <span className="font-medium text-[#124E36]">
+                                Sold · {p.teamName}
+                              </span>
+                            ) : p.inCurrentAuction === false ? (
+                              <span className="text-[#64756D]">Past League</span>
+                            ) : (
+                              <span className="text-[#4B5B54]">Unsold · In Pool</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#4B5B54]">
+                            {p.basePoints.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums font-semibold text-[#141E1A]">
+                            {p.auctionStatus === 'sold' ? p.soldPoints.toLocaleString() : '—'}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#141E1A]">
+                            {p.runs.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#4B5B54]">
+                            {p.battingAvg.toFixed(1)}
+                          </td>
+                          <td className="py-3.5 pl-3 pr-5 text-right font-mono tabular-nums text-[#141E1A]">
+                            {p.wickets}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

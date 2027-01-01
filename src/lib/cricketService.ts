@@ -20,12 +20,16 @@ import {
 } from '../data/seedData';
 import {
   FIELD_LIMITS,
+  type ArchivedMatchSummary,
   type ArchivedPlayerMapping,
   type AuctionArchive,
   type HomeSlide,
   type LiveScore,
+  type MatchDelivery,
   type MatchFixture,
+  type MatchFormat,
   type Player,
+  type PlayerLeagueStat,
   type Team,
   type TeamProfile,
 } from '../types/cricket';
@@ -38,6 +42,103 @@ function clip(val: string, max: number): string {
 function clamp(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;
   return Math.max(min, Math.min(max, val));
+}
+
+export function fixSpelling(raw: string): string {
+  return raw
+    .replace(/Mothewada/g, 'Mothawada')
+    .replace(/mothewada/g, 'mothawada')
+    .replace(/MOTHEWADA/g, 'MOTHAWADA');
+}
+
+/**
+ * Normalizes Google Drive share links into direct embeddable image URLs.
+ * Passes through uploaded data URLs and standard HTTPS image URLs unchanged.
+ */
+export function normalizePhotoUrl(raw: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:image/')) return trimmed;
+
+  // Google Drive: https://drive.google.com/file/d/FILE_ID/view...
+  const fileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (fileMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${fileMatch[1]}&sz=w400`;
+  }
+  // Google Drive: https://drive.google.com/open?id=FILE_ID or uc?id=FILE_ID
+  const idMatch = trimmed.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?[^#]*[?&]?id=([a-zA-Z0-9_-]+)/i);
+  if (idMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${idMatch[1]}&sz=w400`;
+  }
+  // lh3.googleusercontent.com or any normal http(s) URL
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return '';
+}
+
+/**
+ * Compute performance-based rankings:
+ * - Newly created/uploaded players with zero match activity get rank 0.
+ * - Best performer gets rank 1, next gets 2, etc.
+ */
+export function computePlayerRankings(players: Player[]): Map<string, number> {
+  const map = new Map<string, number>();
+  const active: Array<{ id: string; score: number; runs: number; wickets: number; name: string }> = [];
+
+  for (const p of players) {
+    const hasActivity = p.matches > 0 || p.runs > 0 || p.wickets > 0 || p.catches > 0;
+    if (!hasActivity) {
+      map.set(p.id, 0);
+      continue;
+    }
+    const score = p.runs + p.battingAvg * 1.5 + p.wickets * 20 + p.catches * 5;
+    active.push({ id: p.id, score, runs: p.runs, wickets: p.wickets, name: p.name });
+  }
+
+  active.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.runs !== a.runs) return b.runs - a.runs;
+    if (b.wickets !== a.wickets) return b.wickets - a.wickets;
+    return a.name.localeCompare(b.name);
+  });
+
+  active.forEach((entry, idx) => {
+    map.set(entry.id, idx + 1);
+  });
+
+  return map;
+}
+
+/**
+ * Groups flat ball outcomes into overs separated by pipe characters ("|") for clean tallying.
+ */
+export function groupOutcomesByOver(
+  outcomes: Array<{ outcome: string; isLegal?: boolean }>
+): string[][] {
+  const overs: string[][] = [];
+  let current: string[] = [];
+  let legalCount = 0;
+
+  for (const item of outcomes) {
+    const clean = item.outcome.trim();
+    if (!clean) continue;
+    const inferredLegal =
+      item.isLegal !== undefined
+        ? item.isLegal
+        : !clean.toUpperCase().startsWith('WD') && !clean.toUpperCase().startsWith('NB');
+    current.push(clean);
+    if (inferredLegal) {
+      legalCount += 1;
+      if (legalCount === 6) {
+        overs.push(current);
+        current = [];
+        legalCount = 0;
+      }
+    }
+  }
+  if (current.length > 0) {
+    overs.push(current);
+  }
+  return overs;
 }
 
 export function sanitizeId(raw: string): string {
@@ -217,12 +318,12 @@ export function subscribeTeamProfile(
       const raw = d.data();
       onData({
         id: d.id,
-        name: String(raw.name ?? ''),
-        tagline: String(raw.tagline ?? ''),
+        name: fixSpelling(String(raw.name ?? '')),
+        tagline: fixSpelling(String(raw.tagline ?? '')),
         founded: Number(raw.founded ?? 2026),
-        division: String(raw.division ?? ''),
-        homeGround: String(raw.homeGround ?? ''),
-        city: String(raw.city ?? ''),
+        division: fixSpelling(String(raw.division ?? '')),
+        homeGround: fixSpelling(String(raw.homeGround ?? '')),
+        city: fixSpelling(String(raw.city ?? '')),
         captain: String(raw.captain ?? ''),
         headCoach: String(raw.headCoach ?? ''),
         capacity: Number(raw.capacity ?? 0),
@@ -234,7 +335,7 @@ export function subscribeTeamProfile(
         netRunRate: String(raw.netRunRate ?? '0.00'),
         totalRuns: Number(raw.totalRuns ?? 0),
         totalWickets: Number(raw.totalWickets ?? 0),
-        quote: String(raw.quote ?? ''),
+        quote: fixSpelling(String(raw.quote ?? '')),
         quoteAuthor: String(raw.quoteAuthor ?? ''),
         isPublic: Boolean(raw.isPublic ?? true),
       });
@@ -292,12 +393,31 @@ export function subscribePlayers(
   onError?: (err: unknown) => void
 ): Unsubscribe {
   const path = 'players';
-  const q = query(collection(db, path), where('isPublic', '==', true), limit(100));
+  const q = query(collection(db, path), where('isPublic', '==', true), limit(250));
   return onSnapshot(
     q,
     (snap) => {
       const list: Player[] = snap.docs.map((d) => {
         const raw = d.data();
+        const leagueStats: PlayerLeagueStat[] = Array.isArray(raw.leagueStats)
+          ? raw.leagueStats.map((item) => {
+              const s = (item ?? {}) as Record<string, unknown>;
+              return {
+                leagueName: fixSpelling(String(s.leagueName ?? 'Mothawada Premier League')),
+                monthYear: String(s.monthYear ?? ''),
+                format: s.format === 'Underarm' ? 'Underarm' : 'Overarm',
+                teamName: String(s.teamName ?? ''),
+                soldPoints: Number(s.soldPoints ?? 0),
+                matches: Number(s.matches ?? 0),
+                runs: Number(s.runs ?? 0),
+                wickets: Number(s.wickets ?? 0),
+                catches: Number(s.catches ?? 0),
+                battingAvg: Number(s.battingAvg ?? 0),
+                strikeRate: Number(s.strikeRate ?? 0),
+                economy: Number(s.economy ?? 0),
+              };
+            })
+          : [];
         return {
           id: d.id,
           name: String(raw.name ?? ''),
@@ -305,7 +425,7 @@ export function subscribePlayers(
           role: raw.role ?? 'batter',
           battingStyle: String(raw.battingStyle ?? 'Right-hand bat'),
           bowlingStyle: String(raw.bowlingStyle ?? 'None'),
-          photoUrl: String(raw.photoUrl ?? ''),
+          photoUrl: normalizePhotoUrl(String(raw.photoUrl ?? '')),
           basePoints: Number(raw.basePoints ?? 0),
           soldPoints: Number(raw.soldPoints ?? 0),
           auctionStatus: raw.auctionStatus === 'sold' ? 'sold' : 'unsold',
@@ -329,10 +449,14 @@ export function subscribePlayers(
             ? raw.recentScores.slice(0, FIELD_LIMITS.RECENT_SCORES_MAX).map(Number)
             : [],
           bio: String(raw.bio ?? ''),
+          inCurrentAuction: raw.inCurrentAuction === undefined ? true : Boolean(raw.inCurrentAuction),
+          rank: Number(raw.rank ?? 0),
+          leagueStats,
           isPublic: Boolean(raw.isPublic ?? true),
         };
       });
-      onData(list);
+      const rankings = computePlayerRankings(list);
+      onData(list.map((p) => ({ ...p, rank: rankings.get(p.id) ?? 0 })));
     },
     (error) => {
       if (onError) onError(error);
@@ -376,11 +500,11 @@ export function subscribeMatches(
             time: String(raw.time ?? ''),
             venue: String(raw.venue ?? ''),
             status: raw.status ?? 'upcoming',
-            series: String(raw.series ?? ''),
+            series: fixSpelling(String(raw.series ?? '')),
             teamAScore: String(raw.teamAScore ?? raw.homeScore ?? ''),
             teamBScore: String(raw.teamBScore ?? raw.opponentScore ?? ''),
-            resultSummary: String(raw.resultSummary ?? ''),
-            tossSummary: String(raw.tossSummary ?? ''),
+            resultSummary: fixSpelling(String(raw.resultSummary ?? '')),
+            tossSummary: fixSpelling(String(raw.tossSummary ?? '')),
             playerOfMatch: String(raw.playerOfMatch ?? ''),
             sortOrder: Number(raw.sortOrder ?? 99),
             isPublic: Boolean(raw.isPublic ?? true),
@@ -418,12 +542,14 @@ export function subscribeLiveScore(
       const rawFormat = raw.format === 'Underarm' ? 'Underarm' : 'Overarm';
       onData({
         id: d.id,
-        matchTitle: String(raw.matchTitle ?? ''),
-        series: String(raw.series ?? ''),
+        activeMatchId: String(raw.activeMatchId ?? ''),
+        matchTitle: fixSpelling(String(raw.matchTitle ?? '')),
+        series: fixSpelling(String(raw.series ?? '')),
         format: rawFormat,
-        venue: String(raw.venue ?? ''),
+        venue: fixSpelling(String(raw.venue ?? '')),
         status: raw.status ?? 'upcoming',
-        statusNote: String(raw.statusNote ?? ''),
+        statusNote: fixSpelling(String(raw.statusNote ?? '')),
+        tossSummary: fixSpelling(String(raw.tossSummary ?? '')),
         battingTeam: String(raw.battingTeam ?? 'TBD'),
         battingShort: String(raw.battingShort ?? 'TBD'),
         bowlingTeam: String(raw.bowlingTeam ?? 'TBD'),
@@ -453,9 +579,9 @@ export function subscribeLiveScore(
         recentBalls: Array.isArray(raw.recentBalls)
           ? raw.recentBalls.slice(0, FIELD_LIMITS.RECENT_BALLS_MAX).map(String)
           : [],
-        lastCommentary: String(raw.lastCommentary ?? ''),
+        lastCommentary: fixSpelling(String(raw.lastCommentary ?? '')),
         commentaryLog: Array.isArray(raw.commentaryLog)
-          ? raw.commentaryLog.slice(0, FIELD_LIMITS.COMMENTARY_LOG_MAX).map(String)
+          ? raw.commentaryLog.slice(0, FIELD_LIMITS.COMMENTARY_LOG_MAX).map((c) => fixSpelling(String(c)))
           : [],
         isPublic: Boolean(raw.isPublic ?? true),
       });
@@ -469,6 +595,124 @@ export function subscribeLiveScore(
       }
     }
   );
+}
+
+export function subscribeMatchDeliveries(
+  matchId: string,
+  onData: (deliveries: MatchDelivery[]) => void
+): Unsubscribe {
+  const cleanId = matchId.trim();
+  if (!cleanId) {
+    onData([]);
+    return () => {};
+  }
+  const path = 'matchDeliveries';
+  const q = query(
+    collection(db, path),
+    where('isPublic', '==', true),
+    where('matchId', '==', cleanId),
+    limit(500)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: MatchDelivery[] = snap.docs
+        .map((d) => {
+          const raw = d.data();
+          const wt = raw.wicketType;
+          const wicketType: MatchDelivery['wicketType'] =
+            wt === 'bowled' ||
+            wt === 'caught' ||
+            wt === 'stumped' ||
+            wt === 'run-out' ||
+            wt === 'lbw'
+              ? wt
+              : 'none';
+          return {
+            id: d.id,
+            matchId: String(raw.matchId ?? ''),
+            inningsNumber: Number(raw.inningsNumber ?? 1),
+            overNumber: Number(raw.overNumber ?? 1),
+            ballInOver: Number(raw.ballInOver ?? 0),
+            overLabel: String(raw.overLabel ?? '0.0'),
+            outcome: String(raw.outcome ?? '0'),
+            runsAdded: Number(raw.runsAdded ?? 0),
+            isLegal: Boolean(raw.isLegal ?? true),
+            strikerName: String(raw.strikerName ?? ''),
+            nonStrikerName: String(raw.nonStrikerName ?? ''),
+            bowlerName: String(raw.bowlerName ?? ''),
+            wicketType,
+            dismissedBatter: String(raw.dismissedBatter ?? ''),
+            fielderName: String(raw.fielderName ?? ''),
+            commentary: String(raw.commentary ?? ''),
+            seq: Number(raw.seq ?? 0),
+            timestampIso: String(raw.timestampIso ?? ''),
+            isPublic: Boolean(raw.isPublic ?? true),
+          };
+        })
+        .sort((a, b) => a.seq - b.seq);
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch {
+        // Logged
+      }
+      onData([]);
+    }
+  );
+}
+
+export async function fetchMatchDeliveries(matchId: string): Promise<MatchDelivery[]> {
+  const cleanId = matchId.trim();
+  if (!cleanId) return [];
+  try {
+    const q = query(
+      collection(db, 'matchDeliveries'),
+      where('isPublic', '==', true),
+      where('matchId', '==', cleanId),
+      limit(500)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const raw = d.data();
+        const wt = raw.wicketType;
+        const wicketType: MatchDelivery['wicketType'] =
+          wt === 'bowled' ||
+          wt === 'caught' ||
+          wt === 'stumped' ||
+          wt === 'run-out' ||
+          wt === 'lbw'
+            ? wt
+            : 'none';
+        return {
+          id: d.id,
+          matchId: String(raw.matchId ?? ''),
+          inningsNumber: Number(raw.inningsNumber ?? 1),
+          overNumber: Number(raw.overNumber ?? 1),
+          ballInOver: Number(raw.ballInOver ?? 0),
+          overLabel: String(raw.overLabel ?? '0.0'),
+          outcome: String(raw.outcome ?? '0'),
+          runsAdded: Number(raw.runsAdded ?? 0),
+          isLegal: Boolean(raw.isLegal ?? true),
+          strikerName: String(raw.strikerName ?? ''),
+          nonStrikerName: String(raw.nonStrikerName ?? ''),
+          bowlerName: String(raw.bowlerName ?? ''),
+          wicketType,
+          dismissedBatter: String(raw.dismissedBatter ?? ''),
+          fielderName: String(raw.fielderName ?? ''),
+          commentary: String(raw.commentary ?? ''),
+          seq: Number(raw.seq ?? 0),
+          timestampIso: String(raw.timestampIso ?? ''),
+          isPublic: Boolean(raw.isPublic ?? true),
+        };
+      })
+      .sort((a, b) => a.seq - b.seq);
+  } catch {
+    return [];
+  }
 }
 
 export function subscribeHomeSlides(
@@ -559,7 +803,7 @@ function buildPlayerPayload(player: Omit<Player, 'id'>, uid: string) {
     role: player.role,
     battingStyle: clip(player.battingStyle || 'Right-hand bat', 60),
     bowlingStyle: clip(player.bowlingStyle || 'None', 60),
-    photoUrl: clip(player.photoUrl || '', FIELD_LIMITS.PHOTO_URL_MAX),
+    photoUrl: clip(normalizePhotoUrl(player.photoUrl || ''), FIELD_LIMITS.PHOTO_URL_MAX),
     basePoints: clamp(Math.round(player.basePoints), 0, 10000000),
     soldPoints: clamp(Math.round(player.soldPoints), 0, 10000000),
     auctionStatus: player.auctionStatus === 'sold' ? 'sold' : 'unsold',
@@ -583,6 +827,22 @@ function buildPlayerPayload(player: Omit<Player, 'id'>, uid: string) {
       .slice(0, FIELD_LIMITS.RECENT_SCORES_MAX)
       .map((n) => clamp(Math.round(n), 0, 500)),
     bio: clip(player.bio, FIELD_LIMITS.BIO_MAX),
+    inCurrentAuction: player.inCurrentAuction === undefined ? true : Boolean(player.inCurrentAuction),
+    rank: clamp(Math.round(player.rank ?? 0), 0, 10000),
+    leagueStats: (player.leagueStats ?? []).slice(0, 40).map((s) => ({
+      leagueName: clip(s.leagueName, 100),
+      monthYear: clip(s.monthYear, 40),
+      format: s.format === 'Underarm' ? 'Underarm' : 'Overarm',
+      teamName: clip(s.teamName, FIELD_LIMITS.NAME_MAX),
+      soldPoints: clamp(Math.round(s.soldPoints), 0, 10000000),
+      matches: clamp(Math.round(s.matches), 0, 1000),
+      runs: clamp(Math.round(s.runs), 0, 50000),
+      wickets: clamp(Math.round(s.wickets), 0, 2000),
+      catches: clamp(Math.round(s.catches), 0, 1000),
+      battingAvg: clamp(Number((s.battingAvg || 0).toFixed(1)), 0, 300),
+      strikeRate: clamp(Number((s.strikeRate || 0).toFixed(1)), 0, 500),
+      economy: clamp(Number((s.economy || 0).toFixed(2)), 0, 50),
+    })),
     isPublic: true,
     updatedBy: uid,
     updatedAt: serverTimestamp(),
@@ -618,12 +878,14 @@ function buildMatchPayload(fixture: Omit<MatchFixture, 'id'>, uid: string) {
 
 function buildLiveScorePayload(live: Omit<LiveScore, 'id'>, uid: string) {
   return {
+    activeMatchId: clip(live.activeMatchId || '', 128),
     matchTitle: clip(live.matchTitle, 100),
     series: clip(live.series, FIELD_LIMITS.NAME_MAX),
     format: live.format === 'Underarm' ? 'Underarm' : 'Overarm',
     venue: clip(live.venue, FIELD_LIMITS.VENUE_MAX),
     status: live.status,
     statusNote: clip(live.statusNote, 180),
+    tossSummary: clip(live.tossSummary || '', 160),
     battingTeam: clip(live.battingTeam || 'TBD', 50),
     battingShort: clip((live.battingShort || 'TBD').toUpperCase(), FIELD_LIMITS.SHORT_MAX),
     bowlingTeam: clip(live.bowlingTeam || 'TBD', 50),
@@ -932,33 +1194,140 @@ export async function removeLiveScore(matchId = 'current'): Promise<void> {
   }
 }
 
-export async function activateMatchLive(fixture: MatchFixture): Promise<void> {
+export async function recordDeliveryAndScore(
+  live: LiveScore,
+  delivery: Omit<MatchDelivery, 'id' | 'isPublic'>,
+  isAdminMode: boolean
+): Promise<void> {
   const uid = requireUid();
+  const docId = sanitizeId(live.id || 'current');
+  const deliveryId = sanitizeId(
+    `dl-${delivery.matchId || 'live'}-${delivery.seq}-${Date.now().toString().slice(-4)}`
+  );
+  try {
+    const batch = writeBatch(db);
+    if (delivery.matchId) {
+      batch.set(doc(db, 'matchDeliveries', deliveryId), {
+        matchId: clip(delivery.matchId, 128),
+        inningsNumber: clamp(Math.round(delivery.inningsNumber), 1, 4),
+        overNumber: clamp(Math.round(delivery.overNumber), 1, 90),
+        ballInOver: clamp(Math.round(delivery.ballInOver), 0, 30),
+        overLabel: clip(delivery.overLabel, 16),
+        outcome: clip(delivery.outcome, 12),
+        runsAdded: clamp(Math.round(delivery.runsAdded), 0, 20),
+        isLegal: Boolean(delivery.isLegal),
+        strikerName: clip(delivery.strikerName || 'Striker', FIELD_LIMITS.NAME_MAX),
+        nonStrikerName: clip(delivery.nonStrikerName || '', FIELD_LIMITS.NAME_MAX),
+        bowlerName: clip(delivery.bowlerName || 'Bowler', FIELD_LIMITS.NAME_MAX),
+        wicketType: delivery.wicketType,
+        dismissedBatter: clip(delivery.dismissedBatter || '', FIELD_LIMITS.NAME_MAX),
+        fielderName: clip(delivery.fielderName || '', FIELD_LIMITS.NAME_MAX),
+        commentary: clip(delivery.commentary || '', FIELD_LIMITS.COMMENTARY_MAX),
+        seq: clamp(Math.round(delivery.seq), 0, 10000),
+        timestampIso: clip(delivery.timestampIso || new Date().toISOString(), 40),
+        isPublic: true,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    if (isAdminMode) {
+      batch.set(doc(db, 'liveScore', docId), buildLiveScorePayload(live, uid));
+    } else {
+      batch.update(doc(db, 'liveScore', docId), {
+        status: live.status,
+        statusNote: clip(live.statusNote, 180),
+        runs: clamp(Math.round(live.runs), 0, 1000),
+        wickets: clamp(Math.round(live.wickets), 0, 10),
+        legalBalls: clamp(Math.round(live.legalBalls), 0, 3000),
+        strikerName: clip(live.strikerName || 'Striker', FIELD_LIMITS.NAME_MAX),
+        strikerRuns: clamp(Math.round(live.strikerRuns), 0, 500),
+        strikerBalls: clamp(Math.round(live.strikerBalls), 0, 600),
+        strikerFours: clamp(Math.round(live.strikerFours), 0, 100),
+        strikerSixes: clamp(Math.round(live.strikerSixes), 0, 50),
+        nonStrikerName: clip(live.nonStrikerName || 'Non-Striker', FIELD_LIMITS.NAME_MAX),
+        nonStrikerRuns: clamp(Math.round(live.nonStrikerRuns), 0, 500),
+        nonStrikerBalls: clamp(Math.round(live.nonStrikerBalls), 0, 600),
+        nonStrikerFours: clamp(Math.round(live.nonStrikerFours), 0, 100),
+        nonStrikerSixes: clamp(Math.round(live.nonStrikerSixes), 0, 50),
+        bowlerName: clip(live.bowlerName || 'Bowler', FIELD_LIMITS.NAME_MAX),
+        bowlerLegalBalls: clamp(Math.round(live.bowlerLegalBalls), 0, 600),
+        bowlerMaidens: clamp(Math.round(live.bowlerMaidens), 0, 50),
+        bowlerRuns: clamp(Math.round(live.bowlerRuns), 0, 300),
+        bowlerWickets: clamp(Math.round(live.bowlerWickets), 0, 10),
+        recentBalls: (live.recentBalls ?? [])
+          .slice(0, FIELD_LIMITS.RECENT_BALLS_MAX)
+          .map((b) => clip(b, 8)),
+        lastCommentary: clip(live.lastCommentary, FIELD_LIMITS.COMMENTARY_MAX),
+        commentaryLog: (live.commentaryLog ?? [])
+          .slice(0, FIELD_LIMITS.COMMENTARY_LOG_MAX)
+          .map((c) => clip(c, FIELD_LIMITS.COMMENTARY_MAX)),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `live-ball/${deliveryId}`);
+  }
+}
+
+export interface StartLiveOptions {
+  tossSummary: string;
+  battingTeam: string;
+  battingShort: string;
+  bowlingTeam: string;
+  bowlingShort: string;
+  strikerName: string;
+  nonStrikerName: string;
+  bowlerName: string;
+}
+
+export async function activateMatchLive(
+  fixture: MatchFixture,
+  opts?: StartLiveOptions
+): Promise<void> {
+  const uid = requireUid();
+  const tossSummary = opts?.tossSummary || fixture.tossSummary || 'Toss completed';
+  const battingTeam = opts?.battingTeam || fixture.teamAName;
+  const battingShort = opts?.battingShort || fixture.teamAShort;
+  const bowlingTeam = opts?.bowlingTeam || fixture.teamBName;
+  const bowlingShort = opts?.bowlingShort || fixture.teamBShort;
+  const strikerName = opts?.strikerName?.trim() || 'Striker';
+  const nonStrikerName = opts?.nonStrikerName?.trim() || 'Non-Striker';
+  const bowlerName = opts?.bowlerName?.trim() || 'Bowler';
+
   try {
     const batch = writeBatch(db);
     batch.set(
       doc(db, 'matches', fixture.id),
-      buildMatchPayload({ ...fixture, status: 'live' }, uid)
+      buildMatchPayload({ ...fixture, status: 'live', tossSummary }, uid)
     );
     batch.set(
       doc(db, 'liveScore', 'current'),
       buildLiveScorePayload(
         {
           ...DEFAULT_LIVE_SCORE,
+          activeMatchId: fixture.id,
           matchTitle: `${fixture.teamAName} vs ${fixture.teamBName}`,
           series: fixture.series,
           format: fixture.format,
           venue: fixture.venue,
           status: 'live',
-          statusNote: `${fixture.teamAName} batting first · ${fixture.overs} overs (${fixture.format})`,
-          battingTeam: fixture.teamAName,
-          battingShort: fixture.teamAShort,
-          bowlingTeam: fixture.teamBName,
-          bowlingShort: fixture.teamBShort,
+          tossSummary,
+          statusNote: `${tossSummary} · ${battingTeam} batting first`,
+          battingTeam,
+          battingShort,
+          bowlingTeam,
+          bowlingShort,
           oversLimit: fixture.overs,
-          lastCommentary: `Match started: ${fixture.teamAName} vs ${fixture.teamBName} (${fixture.format}).`,
+          strikerName,
+          nonStrikerName,
+          bowlerName,
+          lastCommentary: `Match started! ${tossSummary}. Openers: ${strikerName} & ${nonStrikerName}. First over by ${bowlerName}.`,
           commentaryLog: [
-            `0.0 — Match started between ${fixture.teamAName} and ${fixture.teamBName} (${fixture.format}, ${fixture.overs} overs).`,
+            `0.0 — Match started: ${fixture.teamAName} vs ${fixture.teamBName} (${fixture.format}, ${fixture.overs} ov). ${tossSummary}.`,
           ],
         },
         uid
@@ -967,6 +1336,207 @@ export async function activateMatchLive(fixture: MatchFixture): Promise<void> {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `live-activate/${fixture.id}`);
+  }
+}
+
+export async function completeMatchAndSyncStats(
+  fixture: MatchFixture,
+  live: LiveScore,
+  players: Player[],
+  deliveries: MatchDelivery[],
+  leagueName: string,
+  monthYear: string
+): Promise<number> {
+  const uid = requireUid();
+  try {
+    const finalScore = `${live.runs}/${live.wickets} (${formatOvers(live.legalBalls)} ov)`;
+    const teamAScore =
+      live.battingShort === fixture.teamAShort ? finalScore : fixture.teamAScore || live.firstInningsSummary;
+    const teamBScore =
+      live.battingShort === fixture.teamBShort ? finalScore : fixture.teamBScore || live.firstInningsSummary;
+
+    // Aggregate per-player stats from deliveries
+    const stats = new Map<
+      string,
+      { runs: number; balls: number; wickets: number; bowlerRuns: number; bowlerLegal: number; catches: number; out: boolean; played: boolean }
+    >();
+    const ensure = (name: string) => {
+      const key = name.trim().toLowerCase();
+      if (!key || key === 'striker' || key === 'non-striker' || key === 'bowler') return null;
+      if (!stats.has(key)) {
+        stats.set(key, {
+          runs: 0,
+          balls: 0,
+          wickets: 0,
+          bowlerRuns: 0,
+          bowlerLegal: 0,
+          catches: 0,
+          out: false,
+          played: true,
+        });
+      }
+      return stats.get(key)!;
+    };
+
+    for (const d of deliveries) {
+      const s = ensure(d.strikerName);
+      if (d.nonStrikerName) ensure(d.nonStrikerName);
+      const b = ensure(d.bowlerName);
+      const outOutcome = d.outcome.toUpperCase();
+      const isExtra = outOutcome.startsWith('WD') || outOutcome.startsWith('NB');
+
+      if (s && !isExtra) {
+        s.balls += 1;
+        if (d.wicketType === 'none') {
+          s.runs += d.runsAdded;
+        }
+      }
+      if (b) {
+        b.bowlerRuns += d.runsAdded;
+        if (d.isLegal) b.bowlerLegal += 1;
+        if (d.wicketType !== 'none' && d.wicketType !== 'run-out') {
+          b.wickets += 1;
+        }
+      }
+      if (d.wicketType !== 'none' && d.dismissedBatter) {
+        const outBatter = ensure(d.dismissedBatter);
+        if (outBatter) outBatter.out = true;
+      }
+      if (d.wicketType === 'caught' && d.fielderName) {
+        const f = ensure(d.fielderName);
+        if (f) f.catches += 1;
+      }
+    }
+
+    const updatedPlayers: Player[] = [];
+    for (const p of players) {
+      const matchStat = stats.get(p.name.trim().toLowerCase());
+      if (!matchStat) continue;
+
+      const matches = p.matches + 1;
+      const innings = p.innings + (matchStat.balls > 0 || matchStat.out ? 1 : 0);
+      const runs = p.runs + matchStat.runs;
+      const wickets = p.wickets + matchStat.wickets;
+      const catches = p.catches + matchStat.catches;
+      const prevHigh = Number(String(p.highScore).replace(/[^0-9]/g, '')) || 0;
+      const highScore = String(Math.max(prevHigh, matchStat.runs));
+      const battingAvg = innings > 0 ? Number((runs / innings).toFixed(1)) : 0;
+      const strikeRate =
+        matchStat.balls > 0
+          ? Number((((matchStat.runs / matchStat.balls) * 100 + p.strikeRate) / (p.strikeRate > 0 ? 2 : 1)).toFixed(1))
+          : p.strikeRate;
+      const economy =
+        matchStat.bowlerLegal > 0
+          ? Number(((matchStat.bowlerRuns / matchStat.bowlerLegal) * 6).toFixed(2))
+          : p.economy;
+      const fifties = p.fifties + (matchStat.runs >= 50 && matchStat.runs < 100 ? 1 : 0);
+      const hundreds = p.hundreds + (matchStat.runs >= 100 ? 1 : 0);
+      const recentScores = [...(p.recentScores ?? []), matchStat.runs].slice(
+        -FIELD_LIMITS.RECENT_SCORES_MAX
+      );
+
+      // Update league-wise stats entry
+      const leagueList = [...(p.leagueStats ?? [])];
+      const existingIdx = leagueList.findIndex(
+        (ls) =>
+          ls.monthYear === monthYear &&
+          ls.format === fixture.format &&
+          ls.leagueName.toLowerCase() === leagueName.toLowerCase()
+      );
+      if (existingIdx >= 0) {
+        const prev = leagueList[existingIdx];
+        const lMatches = prev.matches + 1;
+        const lRuns = prev.runs + matchStat.runs;
+        leagueList[existingIdx] = {
+          ...prev,
+          teamName: p.teamName || prev.teamName,
+          soldPoints: p.soldPoints || prev.soldPoints,
+          matches: lMatches,
+          runs: lRuns,
+          wickets: prev.wickets + matchStat.wickets,
+          catches: prev.catches + matchStat.catches,
+          battingAvg: lMatches > 0 ? Number((lRuns / lMatches).toFixed(1)) : 0,
+          strikeRate: matchStat.balls > 0 ? strikeRate : prev.strikeRate,
+          economy: matchStat.bowlerLegal > 0 ? economy : prev.economy,
+        };
+      } else {
+        leagueList.push({
+          leagueName,
+          monthYear,
+          format: fixture.format,
+          teamName: p.teamName || 'Unassigned',
+          soldPoints: p.soldPoints || 0,
+          matches: 1,
+          runs: matchStat.runs,
+          wickets: matchStat.wickets,
+          catches: matchStat.catches,
+          battingAvg: matchStat.runs,
+          strikeRate: matchStat.balls > 0 ? Number(((matchStat.runs / matchStat.balls) * 100).toFixed(1)) : 0,
+          economy: matchStat.bowlerLegal > 0 ? economy : 0,
+        });
+      }
+
+      updatedPlayers.push({
+        ...p,
+        matches,
+        innings,
+        runs,
+        wickets,
+        catches,
+        highScore,
+        battingAvg,
+        strikeRate,
+        economy,
+        fifties,
+        hundreds,
+        recentScores,
+        leagueStats: leagueList,
+      });
+    }
+
+    const mergedAll = players.map((p) => updatedPlayers.find((u) => u.id === p.id) ?? p);
+    const ranks = computePlayerRankings(mergedAll);
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    ops.push((batch) => {
+      batch.set(
+        doc(db, 'matches', fixture.id),
+        buildMatchPayload(
+          {
+            ...fixture,
+            status: 'completed',
+            teamAScore,
+            teamBScore,
+            tossSummary: live.tossSummary || fixture.tossSummary,
+            resultSummary: live.statusNote || 'Match Completed',
+          },
+          uid
+        )
+      );
+      batch.set(
+        doc(db, 'liveScore', 'current'),
+        buildLiveScorePayload({ ...live, status: 'completed' }, uid)
+      );
+    });
+
+    for (const up of updatedPlayers) {
+      ops.push((batch) => {
+        batch.set(
+          doc(db, 'players', up.id),
+          buildPlayerPayload({ ...up, rank: ranks.get(up.id) ?? 0 }, uid)
+        );
+      });
+    }
+
+    const CHUNK = 380;
+    for (let i = 0; i < ops.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      for (const op of ops.slice(i, i + CHUNK)) op(batch);
+      await batch.commit();
+    }
+    return updatedPlayers.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `match-complete/${fixture.id}`);
   }
 }
 
@@ -1036,14 +1606,31 @@ export function subscribeAuctionArchives(
                 };
               })
             : [];
+          const matchSummaries: ArchivedMatchSummary[] = Array.isArray(raw.matchSummaries)
+            ? raw.matchSummaries.map((ms) => {
+                const entry = (ms ?? {}) as Record<string, unknown>;
+                return {
+                  matchId: String(entry.matchId ?? ''),
+                  title: fixSpelling(String(entry.title ?? '')),
+                  format: entry.format === 'Underarm' ? 'Underarm' : 'Overarm',
+                  date: String(entry.date ?? ''),
+                  scoreSummary: String(entry.scoreSummary ?? ''),
+                  resultSummary: fixSpelling(String(entry.resultSummary ?? '')),
+                  tossSummary: fixSpelling(String(entry.tossSummary ?? '')),
+                };
+              })
+            : [];
           return {
             id: d.id,
-            leagueName: String(raw.leagueName ?? 'Mothawada Premier League'),
+            leagueName: fixSpelling(String(raw.leagueName ?? 'Mothawada Premier League')),
+            monthYear: String(raw.monthYear ?? ''),
+            format: raw.format === 'Underarm' ? ('Underarm' as MatchFormat) : ('Overarm' as MatchFormat),
             archivedAtIso: String(raw.archivedAtIso ?? ''),
             archivedAtLabel: String(raw.archivedAtLabel ?? ''),
             mappedPlayersCount: Number(raw.mappedPlayersCount ?? mappings.length),
             totalSpentPoints: Number(raw.totalSpentPoints ?? 0),
             mappings,
+            matchSummaries,
           };
         })
         .sort((a, b) => b.archivedAtIso.localeCompare(a.archivedAtIso));
@@ -1061,17 +1648,89 @@ export function subscribeAuctionArchives(
 }
 
 /**
- * Replaces ALL active auction players with newly uploaded Excel players:
- * 1) Archives any currently mapped/sold players with league name & date/time stamp.
- * 2) Deletes all previous active players.
- * 3) Resets all teams' remainingPoints to totalPoints (fresh auction purse).
- * 4) Writes all newly uploaded players as 'unsold'.
+ * Explicitly archive a completed month/year auction & matches snapshot without wiping active players.
+ */
+export async function saveAuctionArchiveSnapshot(
+  players: Player[],
+  matches: MatchFixture[],
+  leagueNameRaw: string,
+  monthYearRaw: string,
+  format: MatchFormat
+): Promise<number> {
+  const uid = requireUid();
+  const mapped: ArchivedPlayerMapping[] = players
+    .filter((p) => p.auctionStatus === 'sold' && p.teamId)
+    .slice(0, 200)
+    .map((p) => ({
+      playerId: p.id,
+      name: clip(p.name, FIELD_LIMITS.NAME_MAX),
+      jerseyNumber: clamp(Math.round(p.jerseyNumber), 0, 99),
+      role: p.role,
+      teamId: clip(p.teamId, 128),
+      teamName: clip(p.teamName, FIELD_LIMITS.NAME_MAX),
+      soldPoints: clamp(Math.round(p.soldPoints), 0, 10000000),
+    }));
+
+  const matchSummaries: ArchivedMatchSummary[] = matches.slice(0, 100).map((m) => ({
+    matchId: m.id,
+    title: clip(`${m.teamAName} vs ${m.teamBName}`, 120),
+    format: m.format,
+    date: clip(m.date, 40),
+    scoreSummary: clip(`${m.teamAShort} ${m.teamAScore || '-'} · ${m.teamBShort} ${m.teamBScore || '-'}`, 80),
+    resultSummary: clip(m.resultSummary || m.status, 140),
+    tossSummary: clip(m.tossSummary || '', 140),
+  }));
+
+  const now = new Date();
+  const archiveId = sanitizeId(`arch-${now.getTime()}`);
+  const totalSpentPoints = mapped.reduce((sum, p) => sum + p.soldPoints, 0);
+
+  try {
+    await setDoc(doc(db, 'auctionArchives', archiveId), {
+      leagueName: clip(leagueNameRaw || DEFAULT_TEAM_PROFILE.name, 100),
+      monthYear: clip(monthYearRaw, 40),
+      format,
+      archivedAtIso: now.toISOString(),
+      archivedAtLabel: clip(
+        now.toLocaleString(undefined, {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        80
+      ),
+      mappedPlayersCount: mapped.length,
+      totalSpentPoints: clamp(totalSpentPoints, 0, 100000000),
+      mappings: mapped,
+      matchSummaries,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+    });
+    return mapped.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `auctionArchives/${archiveId}`);
+  }
+}
+
+/**
+ * Starts a fresh month/year & format auction from Excel while PRESERVING career match details:
+ * 1) Archives previously mapped/sold players AND match summaries to auctionArchives.
+ * 2) Preserves ALL existing players' career stats & appends their previous league snapshot to leagueStats.
+ * 3) Existing players matching the new Excel keep stats & photo, reset to unsold, and get inCurrentAuction = true.
+ * 4) Existing players NOT in the new Excel keep all career history and get inCurrentAuction = false (excluded from new auction).
+ * 5) New players in Excel are created with inCurrentAuction = true and rank = 0.
+ * 6) Resets all teams' purses to full points for the new auction.
  */
 export async function replacePlayersWithFreshExcel(
   newPlayers: Player[],
   existingTeams: Team[],
-  leagueNameRaw: string
-): Promise<{ archivedCount: number; deletedCount: number; insertedCount: number }> {
+  existingMatches: MatchFixture[],
+  leagueNameRaw: string,
+  monthYearRaw = '',
+  format: MatchFormat = 'Overarm'
+): Promise<{ archivedCount: number; preservedCount: number; insertedCount: number }> {
   const uid = requireUid();
   if (newPlayers.length === 0) {
     throw new Error('No players provided to upload.');
@@ -1080,23 +1739,63 @@ export async function replacePlayersWithFreshExcel(
   try {
     const existingSnap = await getDocs(query(collection(db, 'players'), limit(500)));
     const mapped: ArchivedPlayerMapping[] = [];
+    const existingByName = new Map<string, Player>();
 
     existingSnap.forEach((docSnap) => {
       const raw = docSnap.data();
-      if (raw.auctionStatus === 'sold' && String(raw.teamId ?? '').trim().length > 0) {
+      const leagueStats: PlayerLeagueStat[] = Array.isArray(raw.leagueStats)
+        ? (raw.leagueStats as PlayerLeagueStat[])
+        : [];
+      const playerObj: Player = {
+        id: docSnap.id,
+        name: String(raw.name ?? ''),
+        jerseyNumber: Number(raw.jerseyNumber ?? 0),
+        role:
+          raw.role === 'bowler' ||
+          raw.role === 'all-rounder' ||
+          raw.role === 'wicketkeeper'
+            ? raw.role
+            : 'batter',
+        battingStyle: String(raw.battingStyle ?? 'Right-hand bat'),
+        bowlingStyle: String(raw.bowlingStyle ?? 'None'),
+        photoUrl: String(raw.photoUrl ?? ''),
+        basePoints: Number(raw.basePoints ?? 0),
+        soldPoints: Number(raw.soldPoints ?? 0),
+        auctionStatus: raw.auctionStatus === 'sold' ? 'sold' : 'unsold',
+        teamId: String(raw.teamId ?? ''),
+        teamName: String(raw.teamName ?? ''),
+        matches: Number(raw.matches ?? 0),
+        innings: Number(raw.innings ?? 0),
+        runs: Number(raw.runs ?? 0),
+        highScore: String(raw.highScore ?? '0'),
+        battingAvg: Number(raw.battingAvg ?? 0),
+        strikeRate: Number(raw.strikeRate ?? 0),
+        fifties: Number(raw.fifties ?? 0),
+        hundreds: Number(raw.hundreds ?? 0),
+        wickets: Number(raw.wickets ?? 0),
+        bowlingAvg: Number(raw.bowlingAvg ?? 0),
+        economy: Number(raw.economy ?? 0),
+        bestBowling: String(raw.bestBowling ?? '-'),
+        catches: Number(raw.catches ?? 0),
+        isCaptain: Boolean(raw.isCaptain),
+        recentScores: Array.isArray(raw.recentScores) ? raw.recentScores.map(Number) : [],
+        bio: String(raw.bio ?? ''),
+        inCurrentAuction: raw.inCurrentAuction === undefined ? true : Boolean(raw.inCurrentAuction),
+        rank: Number(raw.rank ?? 0),
+        leagueStats,
+        isPublic: true,
+      };
+      existingByName.set(playerObj.name.trim().toLowerCase(), playerObj);
+
+      if (playerObj.auctionStatus === 'sold' && playerObj.teamId.trim().length > 0) {
         mapped.push({
           playerId: docSnap.id,
-          name: clip(String(raw.name ?? ''), FIELD_LIMITS.NAME_MAX),
-          jerseyNumber: clamp(Math.round(Number(raw.jerseyNumber ?? 0)), 0, 99),
-          role:
-            raw.role === 'bowler' ||
-            raw.role === 'all-rounder' ||
-            raw.role === 'wicketkeeper'
-              ? raw.role
-              : 'batter',
-          teamId: clip(String(raw.teamId ?? ''), 128),
-          teamName: clip(String(raw.teamName ?? ''), FIELD_LIMITS.NAME_MAX),
-          soldPoints: clamp(Math.round(Number(raw.soldPoints ?? 0)), 0, 10000000),
+          name: clip(playerObj.name, FIELD_LIMITS.NAME_MAX),
+          jerseyNumber: clamp(Math.round(playerObj.jerseyNumber), 0, 99),
+          role: playerObj.role,
+          teamId: clip(playerObj.teamId, 128),
+          teamName: clip(playerObj.teamName, FIELD_LIMITS.NAME_MAX),
+          soldPoints: clamp(Math.round(playerObj.soldPoints), 0, 10000000),
         });
       }
     });
@@ -1111,31 +1810,155 @@ export async function replacePlayersWithFreshExcel(
       minute: '2-digit',
     });
     const leagueName = clip(leagueNameRaw || DEFAULT_TEAM_PROFILE.name, 100);
+    const monthYear = clip(
+      monthYearRaw || now.toLocaleString(undefined, { month: 'long', year: 'numeric' }),
+      40
+    );
 
-    // Collect operations in safe chunks (< 400 ops per Firestore batch)
+    const matchSummaries: ArchivedMatchSummary[] = existingMatches.slice(0, 100).map((m) => ({
+      matchId: m.id,
+      title: clip(`${m.teamAName} vs ${m.teamBName}`, 120),
+      format: m.format,
+      date: clip(m.date, 40),
+      scoreSummary: clip(`${m.teamAShort} ${m.teamAScore || '-'} · ${m.teamBShort} ${m.teamBScore || '-'}`, 80),
+      resultSummary: clip(m.resultSummary || m.status, 140),
+      tossSummary: clip(m.tossSummary || '', 140),
+    }));
+
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
 
-    if (mapped.length > 0) {
+    if (mapped.length > 0 || matchSummaries.length > 0) {
       const limitedMappings = mapped.slice(0, 200);
       const totalSpentPoints = limitedMappings.reduce((sum, p) => sum + p.soldPoints, 0);
       const archiveId = sanitizeId(`arch-${now.getTime()}`);
       ops.push((batch) => {
         batch.set(doc(db, 'auctionArchives', archiveId), {
           leagueName,
+          monthYear,
+          format,
           archivedAtIso,
           archivedAtLabel: clip(archivedAtLabel, 80),
           mappedPlayersCount: limitedMappings.length,
           totalSpentPoints: clamp(totalSpentPoints, 0, 100000000),
           mappings: limitedMappings,
+          matchSummaries,
           createdBy: uid,
           createdAt: serverTimestamp(),
         });
       });
     }
 
-    existingSnap.forEach((docSnap) => {
+    const matchedIds = new Set<string>();
+    let insertedCount = 0;
+    let preservedCount = 0;
+
+    for (const xl of newPlayers) {
+      const match = existingByName.get(xl.name.trim().toLowerCase());
+      if (match) {
+        matchedIds.add(match.id);
+        preservedCount += 1;
+        const leagueList = [...(match.leagueStats ?? [])];
+        if (match.auctionStatus === 'sold' && match.teamName) {
+          leagueList.push({
+            leagueName,
+            monthYear,
+            format,
+            teamName: match.teamName,
+            soldPoints: match.soldPoints,
+            matches: match.matches,
+            runs: match.runs,
+            wickets: match.wickets,
+            catches: match.catches,
+            battingAvg: match.battingAvg,
+            strikeRate: match.strikeRate,
+            economy: match.economy,
+          });
+        }
+        ops.push((batch) => {
+          batch.set(
+            doc(db, 'players', match.id),
+            buildPlayerPayload(
+              {
+                ...match,
+                jerseyNumber: xl.jerseyNumber || match.jerseyNumber,
+                role: xl.role || match.role,
+                battingStyle: xl.battingStyle || match.battingStyle,
+                bowlingStyle: xl.bowlingStyle || match.bowlingStyle,
+                basePoints: xl.basePoints,
+                photoUrl: xl.photoUrl || match.photoUrl,
+                bio: xl.bio || match.bio,
+                auctionStatus: 'unsold',
+                soldPoints: 0,
+                teamId: '',
+                teamName: '',
+                inCurrentAuction: true,
+                leagueStats: leagueList,
+              },
+              uid
+            )
+          );
+        });
+      } else {
+        insertedCount += 1;
+        const docId = sanitizeId(xl.id || `xl-${xl.name}-${now.getTime()}`);
+        ops.push((batch) => {
+          batch.set(
+            doc(db, 'players', docId),
+            buildPlayerPayload(
+              {
+                ...xl,
+                auctionStatus: 'unsold',
+                soldPoints: 0,
+                teamId: '',
+                teamName: '',
+                inCurrentAuction: true,
+                rank: 0,
+                leagueStats: [],
+              },
+              uid
+            )
+          );
+        });
+      }
+    }
+
+    // Keep existing players NOT in the new Excel with their career history intact, just hidden from the new auction
+    existingByName.forEach((existing) => {
+      if (matchedIds.has(existing.id)) return;
+      preservedCount += 1;
+      const leagueList = [...(existing.leagueStats ?? [])];
+      if (existing.auctionStatus === 'sold' && existing.teamName) {
+        leagueList.push({
+          leagueName,
+          monthYear,
+          format,
+          teamName: existing.teamName,
+          soldPoints: existing.soldPoints,
+          matches: existing.matches,
+          runs: existing.runs,
+          wickets: existing.wickets,
+          catches: existing.catches,
+          battingAvg: existing.battingAvg,
+          strikeRate: existing.strikeRate,
+          economy: existing.economy,
+        });
+      }
       ops.push((batch) => {
-        batch.delete(docSnap.ref);
+        batch.set(
+          doc(db, 'players', existing.id),
+          buildPlayerPayload(
+            {
+              ...existing,
+              auctionStatus: 'unsold',
+              soldPoints: 0,
+              teamId: '',
+              teamName: '',
+              inCurrentAuction: false,
+              leagueStats: leagueList,
+            },
+            uid
+          )
+        );
       });
     });
 
@@ -1155,25 +1978,6 @@ export async function replacePlayersWithFreshExcel(
       });
     }
 
-    for (const player of newPlayers) {
-      const docId = sanitizeId(player.id || `xl-${player.name}-${now.getTime()}`);
-      ops.push((batch) => {
-        batch.set(
-          doc(db, 'players', docId),
-          buildPlayerPayload(
-            {
-              ...player,
-              auctionStatus: 'unsold',
-              soldPoints: 0,
-              teamId: '',
-              teamName: '',
-            },
-            uid
-          )
-        );
-      });
-    }
-
     const CHUNK = 380;
     for (let i = 0; i < ops.length; i += CHUNK) {
       const batch = writeBatch(db);
@@ -1185,8 +1989,8 @@ export async function replacePlayersWithFreshExcel(
 
     return {
       archivedCount: mapped.length,
-      deletedCount: existingSnap.size,
-      insertedCount: newPlayers.length,
+      preservedCount,
+      insertedCount,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'players/excel-replace');
