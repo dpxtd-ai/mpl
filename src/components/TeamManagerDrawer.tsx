@@ -893,13 +893,21 @@ export function TeamManagerDrawer({
     batRunsOverride?: number;
   }) => {
     if (!canScorer) return;
+    const chosenBowler = (params.bowlerOverride ?? draftLive.bowlerName).trim();
+    if (!chosenBowler) {
+      showNotice(
+        'err',
+        'Over completed! Please select the next bowler manually before recording the next ball.'
+      );
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
       const next: LiveScore = { ...draftLive, status: 'live' };
       const preStriker = next.strikerName || 'Striker';
       const preNonStriker = next.nonStrikerName || 'Non-Striker';
-      const preBowler = params.bowlerOverride?.trim() || next.bowlerName || 'Bowler';
+      const preBowler = chosenBowler;
       next.bowlerName = preBowler;
 
       const runsAdded = Math.max(0, Math.round(params.runsAdded));
@@ -1016,6 +1024,15 @@ export function TeamManagerDrawer({
         next.nonStrikerSixes = tmp.s;
       }
 
+      const overCompleted = shouldSwapForOver && next.status !== 'completed';
+      if (overCompleted) {
+        next.bowlerName = '';
+        next.statusNote = `Over ${overNumber} completed — select next bowler · ${next.battingTeam} ${next.runs}/${next.wickets}`.slice(
+          0,
+          180
+        );
+      }
+
       await recordDeliveryAndScore(
         next,
         {
@@ -1049,7 +1066,9 @@ export function TeamManagerDrawer({
       setWicketCommTouched(false);
       showNotice(
         'ok',
-        `Recorded ${params.outcome} · ${next.battingShort} ${next.runs}/${next.wickets} (${overLabel})`
+        overCompleted
+          ? `Over ${overNumber} completed! Recorded ${params.outcome} (${next.battingShort} ${next.runs}/${next.wickets}). Please select the next bowler manually.`
+          : `Recorded ${params.outcome} · ${next.battingShort} ${next.runs}/${next.wickets} (${overLabel})`
       );
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Unable to save ball.');
@@ -1060,6 +1079,13 @@ export function TeamManagerDrawer({
 
   const applyBall = async (ball: '0' | '1' | '2' | '3' | '4' | '6' | 'W' | 'Wd' | 'Nb') => {
     if (!canScorer) return;
+    if (!draftLive.bowlerName.trim()) {
+      showNotice(
+        'err',
+        'Over completed! Please select the next bowler manually before recording the next ball.'
+      );
+      return;
+    }
     if (ball === 'W') {
       setWicketType('caught');
       setWicketDismissedSide('striker');
@@ -1194,10 +1220,10 @@ export function TeamManagerDrawer({
     const prevLive = draftLive;
     const s = draftLive.strikerName.trim() || 'Striker';
     const ns = draftLive.nonStrikerName.trim() || 'Non-Striker';
-    const bw = draftLive.bowlerName.trim() || 'Bowler';
+    const bw = draftLive.bowlerName.trim();
     const nextCommentary = latestMsgManual
       ? draftLive.lastCommentary.trim().slice(0, 240)
-      : buildSyncedLatestMessage(draftLive, s, ns, bw, 'players');
+      : buildSyncedLatestMessage(draftLive, s, ns, bw || 'TBD', 'players');
     const nextLog =
       draftLive.legalBalls === 0 &&
       draftLive.recentBalls.length === 0 &&
@@ -2519,14 +2545,14 @@ export function TeamManagerDrawer({
                       const prevLive = draftLive;
                       const nextStriker = draftLive.nonStrikerName.trim() || 'Striker';
                       const nextNonStriker = draftLive.strikerName.trim() || 'Non-Striker';
-                      const nextBowler = draftLive.bowlerName.trim() || 'Bowler';
+                      const nextBowler = draftLive.bowlerName.trim();
                       const nextCommentary = latestMsgManual
                         ? draftLive.lastCommentary.trim().slice(0, 240)
                         : buildSyncedLatestMessage(
                             draftLive,
                             nextStriker,
                             nextNonStriker,
-                            nextBowler,
+                            nextBowler || 'TBD',
                             'swap'
                           );
                       const nextLog =
@@ -2626,7 +2652,9 @@ export function TeamManagerDrawer({
                     <div className="min-w-0">
                       <p className="text-[#9AB6A6] text-[10px] uppercase">Bowler</p>
                       <p className="font-medium text-white truncate">
-                        {draftLive.bowlerName}{' '}
+                        {draftLive.bowlerName.trim() || (
+                          <span className="text-[#F5DF9A]">Select next bowler</span>
+                        )}{' '}
                         <span className="font-mono text-[#B8CEC1]">
                           {draftLive.bowlerWickets}/{draftLive.bowlerRuns} (
                           {formatOvers(draftLive.bowlerLegalBalls)})
@@ -2636,37 +2664,49 @@ export function TeamManagerDrawer({
                   </div>
                 </div>
 
-                {/* Over-wise pipe-separated balls summary */}
+                {/* Over-wise pipe-separated balls summary (latest over on top) */}
                 {scorerOverGroups.length > 0 && (
-                  <div className="pt-3 border-t border-white/15 flex flex-wrap items-center gap-y-2 gap-x-1 font-mono text-[11px]">
-                    <span className="text-[#9AB6A6] mr-1 font-sans text-[11px]">Overs:</span>
-                    {scorerOverGroups.map((over, ovIdx) => (
-                      <span key={ovIdx} className="inline-flex items-center gap-1">
-                        {ovIdx > 0 && <span className="text-white/40 px-1 font-bold">|</span>}
-                        {over.map((b, bIdx) => (
-                          <span
-                            key={bIdx}
-                            className={`px-1.5 py-0.5 rounded-sm font-semibold ${
-                              b.toUpperCase().startsWith('W') && !b.toUpperCase().startsWith('WD')
-                                ? 'bg-[#9E2A2B] text-white'
-                                : b === '6'
-                                  ? 'bg-[#D9A441] text-[#141E1A]'
-                                  : b === '4'
-                                    ? 'bg-[#1D6B4A] text-white'
-                                    : 'bg-white/15 text-white'
-                            }`}
-                          >
-                            {b}
+                  <div className="pt-3 border-t border-white/15 flex flex-col gap-1.5 font-mono text-[11px]">
+                    {scorerOverGroups
+                      .map((over, idx) => ({ over, number: idx + 1 }))
+                      .reverse()
+                      .map(({ over, number }) => (
+                        <div key={number} className="flex flex-wrap items-center gap-1">
+                          <span className="text-[#9AB6A6] w-9 shrink-0 tabular-nums">
+                            Ov {number}
                           </span>
-                        ))}
-                      </span>
-                    ))}
+                          <span className="text-white/40 pr-1 font-bold">|</span>
+                          {over.map((b, bIdx) => (
+                            <span
+                              key={bIdx}
+                              className={`px-1.5 py-0.5 rounded-sm font-semibold ${
+                                b.toUpperCase().startsWith('W') && !b.toUpperCase().startsWith('WD')
+                                  ? 'bg-[#9E2A2B] text-white'
+                                  : b === '6'
+                                    ? 'bg-[#D9A441] text-[#141E1A]'
+                                    : b === '4'
+                                      ? 'bg-[#1D6B4A] text-white'
+                                      : 'bg-white/15 text-white'
+                              }`}
+                            >
+                              {b}
+                            </span>
+                          ))}
+                        </div>
+                      ))}
                   </div>
                 )}
               </div>
 
               {/* Players on Crease Selector (Both Admin & Scorer) */}
               <div className="p-3.5 bg-[#F6F8F6] border border-[#DCE3DE] rounded-md space-y-3">
+                {!draftLive.bowlerName.trim() && draftLive.status !== 'completed' && (
+                  <div className="px-3 py-2 text-xs font-medium bg-[#FEF6E6] border border-[#E7C680] text-[#7A5200] rounded-md">
+                    {draftLive.legalBalls > 0 && draftLive.legalBalls % 6 === 0
+                      ? `Over ${Math.floor(draftLive.legalBalls / 6)} completed! Please select the next bowler manually below before recording the next ball.`
+                      : 'Please select a bowler manually below before recording the next ball.'}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <label className="text-[11px] text-[#4B5B54] space-y-1">
                     <span>Striker Name</span>
@@ -2693,15 +2733,19 @@ export function TeamManagerDrawer({
                     />
                   </label>
                   <label className="text-[11px] text-[#4B5B54] space-y-1">
-                    <span>Bowler Name</span>
+                    <span className={!draftLive.bowlerName.trim() ? 'font-semibold text-[#8A5A00]' : ''}>
+                      Bowler Name{!draftLive.bowlerName.trim() ? ' *' : ''}
+                    </span>
                     <PlayerSelectOrInput
                       key={`bowler-${draftLive.bowlingShort}-${draftLive.bowlingTeam}`}
                       disabled={busy}
                       value={draftLive.bowlerName}
                       onChange={(next) => handleCreaseFieldChange('bowlerName', next)}
                       options={bowlingNameOptions}
-                      placeholder="Select bowler"
-                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                      placeholder="Select next bowler..."
+                      className={`w-full px-2.5 py-1.5 text-xs bg-white rounded-md text-[#141E1A] border ${
+                        !draftLive.bowlerName.trim() ? 'border-[#D9A441] ring-1 ring-[#D9A441]' : 'border-[#DCE3DE]'
+                      }`}
                     />
                   </label>
                 </div>

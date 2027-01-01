@@ -318,7 +318,9 @@ export function LiveMatchCenter({
                               size="sm"
                               dark
                             />
-                            <span className="truncate">{live.bowlerName}</span>
+                            <span className="truncate">
+                              {live.bowlerName.trim() || 'Select next bowler'}
+                            </span>
                           </div>
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
@@ -349,27 +351,34 @@ export function LiveMatchCenter({
                     {overGroups.length === 0 ? (
                       <p className="text-sm text-[#9AB6A6]">No deliveries recorded yet.</p>
                     ) : (
-                      <div className="flex flex-wrap items-center gap-y-3 gap-x-1.5">
-                        {overGroups.map((over, overIdx) => (
-                          <div key={`ov-${overIdx}`} className="inline-flex items-center gap-1.5">
-                            {overIdx > 0 && (
+                      <div className="flex flex-col gap-2.5">
+                        {overGroups
+                          .map((over, idx) => ({ over, number: idx + 1 }))
+                          .reverse()
+                          .map(({ over, number }) => (
+                            <div
+                              key={`ov-${number}`}
+                              className="flex flex-wrap items-center gap-1.5"
+                            >
+                              <span className="font-mono text-[11px] font-semibold text-[#9AB6A6] w-10 shrink-0 tabular-nums">
+                                Ov {number}
+                              </span>
                               <span
-                                className="text-white/40 font-mono text-lg font-light px-1.5 select-none"
-                                aria-label="Over separator"
+                                className="text-white/35 font-mono text-sm pr-1 select-none"
+                                aria-hidden="true"
                               >
                                 |
                               </span>
-                            )}
-                            {over.map((ball, ballIdx) => (
-                              <span
-                                key={`ov-${overIdx}-${ballIdx}`}
-                                className={`inline-flex items-center justify-center min-w-[2.1rem] h-8 px-1.5 rounded-sm border font-mono text-[11px] font-semibold tabular-nums ${ballBadgeClass(ball)}`}
-                              >
-                                {ball}
-                              </span>
-                            ))}
-                          </div>
-                        ))}
+                              {over.map((ball, ballIdx) => (
+                                <span
+                                  key={`ov-${number}-${ballIdx}`}
+                                  className={`inline-flex items-center justify-center min-w-[2.1rem] h-8 px-1.5 rounded-sm border font-mono text-[11px] font-semibold tabular-nums ${ballBadgeClass(ball)}`}
+                                >
+                                  {ball}
+                                </span>
+                              ))}
+                            </div>
+                          ))}
                       </div>
                     )}
                   </div>

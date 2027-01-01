@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -571,7 +572,7 @@ export function subscribeLiveScore(
         nonStrikerBalls: Number(raw.nonStrikerBalls ?? 0),
         nonStrikerFours: Number(raw.nonStrikerFours ?? 0),
         nonStrikerSixes: Number(raw.nonStrikerSixes ?? 0),
-        bowlerName: String(raw.bowlerName ?? 'Bowler'),
+        bowlerName: String(raw.bowlerName ?? ''),
         bowlerLegalBalls: Number(raw.bowlerLegalBalls ?? 0),
         bowlerMaidens: Number(raw.bowlerMaidens ?? 0),
         bowlerRuns: Number(raw.bowlerRuns ?? 0),
@@ -907,7 +908,7 @@ function buildLiveScorePayload(live: Omit<LiveScore, 'id'>, uid: string) {
     nonStrikerBalls: clamp(Math.round(live.nonStrikerBalls), 0, 600),
     nonStrikerFours: clamp(Math.round(live.nonStrikerFours), 0, 100),
     nonStrikerSixes: clamp(Math.round(live.nonStrikerSixes), 0, 50),
-    bowlerName: clip(live.bowlerName || 'Bowler', FIELD_LIMITS.NAME_MAX),
+    bowlerName: clip(live.bowlerName ?? '', FIELD_LIMITS.NAME_MAX),
     bowlerLegalBalls: clamp(Math.round(live.bowlerLegalBalls), 0, 600),
     bowlerMaidens: clamp(Math.round(live.bowlerMaidens), 0, 50),
     bowlerRuns: clamp(Math.round(live.bowlerRuns), 0, 300),
@@ -1170,7 +1171,7 @@ function buildScorerUpdatePayload(live: LiveScore, uid: string) {
     nonStrikerBalls: clamp(Math.round(live.nonStrikerBalls), 0, 600),
     nonStrikerFours: clamp(Math.round(live.nonStrikerFours), 0, 100),
     nonStrikerSixes: clamp(Math.round(live.nonStrikerSixes), 0, 50),
-    bowlerName: clip(live.bowlerName || 'Bowler', FIELD_LIMITS.NAME_MAX),
+    bowlerName: clip(live.bowlerName ?? '', FIELD_LIMITS.NAME_MAX),
     bowlerLegalBalls: clamp(Math.round(live.bowlerLegalBalls), 0, 600),
     bowlerMaidens: clamp(Math.round(live.bowlerMaidens), 0, 50),
     bowlerRuns: clamp(Math.round(live.bowlerRuns), 0, 300),
@@ -1185,6 +1186,23 @@ function buildScorerUpdatePayload(live: LiveScore, uid: string) {
     updatedBy: uid,
     updatedAt: serverTimestamp(),
   };
+}
+
+async function collectScorerDenyDiag(docId: string, live: LiveScore): Promise<string> {
+  try {
+    const u = auth.currentUser;
+    const tokenRes = u ? await u.getIdTokenResult() : null;
+    const tokenEmail = String(tokenRes?.claims?.email ?? '');
+    const tokenVerified = Boolean(tokenRes?.claims?.email_verified);
+    const emailId = (u?.email ?? '').trim().toLowerCase();
+    const userSnap = emailId ? await getDoc(doc(db, 'appUsers', emailId)) : null;
+    const liveSnap = await getDoc(doc(db, 'liveScore', docId));
+    const uData = userSnap?.exists() ? userSnap.data() : null;
+    const lData = liveSnap.exists() ? liveSnap.data() : null;
+    return `|diag:tok=${tokenEmail}(v=${tokenVerified}),staff=${userSnap?.exists() ? 'yes' : 'no'}(act=${String(uData?.active)},scr=${String(uData?.canScorer)}),live=${liveSnap.exists() ? 'yes' : 'no'}(r:${String(lData?.runs)}->${live.runs},w:${String(lData?.wickets)}->${live.wickets},b:${String(lData?.legalBalls)}->${live.legalBalls},fmt:${String(lData?.format)}->${live.format},ov:${String(lData?.oversLimit)}->${live.oversLimit},pub:${String(lData?.isPublic)})`;
+  } catch (dErr) {
+    return `|diagErr:${dErr instanceof Error ? dErr.message : String(dErr)}`;
+  }
 }
 
 export async function updateLiveScoreScoring(live: LiveScore): Promise<void> {
@@ -1202,7 +1220,8 @@ export async function updateLiveScoreScoring(live: LiveScore): Promise<void> {
       throw innerErr;
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `liveScore/${docId}#updateDoc`);
+    const diag = await collectScorerDenyDiag(docId, live);
+    handleFirestoreError(error, OperationType.UPDATE, `liveScore/${docId}#updateDoc${diag}`);
   }
 }
 
