@@ -142,6 +142,63 @@ export function groupOutcomesByOver(
   return overs;
 }
 
+export interface BowlerStatRow {
+  name: string;
+  legalBalls: number;
+  maidens: number;
+  runs: number;
+  wickets: number;
+}
+
+/**
+ * Computes exact per-bowler bowling figures (O, M, R, W) from ball-by-ball deliveries.
+ * Run-outs do not count against the bowler's wickets or runs conceded.
+ */
+export function computeBowlerStats(
+  deliveries: Array<
+    Pick<MatchDelivery, 'inningsNumber' | 'overNumber' | 'bowlerName' | 'runsAdded' | 'isLegal' | 'wicketType'>
+  >,
+  inningsNumber = 1
+): BowlerStatRow[] {
+  const matching = deliveries.filter((d) => (d.inningsNumber || 1) === (inningsNumber || 1));
+  const source = matching.length > 0 ? matching : deliveries;
+  const byBowler = new Map<string, BowlerStatRow>();
+  const overAgg = new Map<string, { bowlerKey: string; legal: number; runs: number }>();
+
+  for (const d of source) {
+    const cleanName = d.bowlerName.trim();
+    if (!cleanName) continue;
+    const key = cleanName.toLowerCase();
+    let row = byBowler.get(key);
+    if (!row) {
+      row = { name: cleanName, legalBalls: 0, maidens: 0, runs: 0, wickets: 0 };
+      byBowler.set(key, row);
+    }
+
+    const bowlerRuns = d.wicketType === 'run-out' ? 0 : Math.max(0, Number(d.runsAdded) || 0);
+    row.runs += bowlerRuns;
+    if (d.isLegal) row.legalBalls += 1;
+    if (d.wicketType !== 'none' && d.wicketType !== 'run-out') {
+      row.wickets += 1;
+    }
+
+    const ovKey = `${key}__${d.overNumber || 1}`;
+    const ov = overAgg.get(ovKey) ?? { bowlerKey: key, legal: 0, runs: 0 };
+    if (d.isLegal) ov.legal += 1;
+    ov.runs += bowlerRuns;
+    overAgg.set(ovKey, ov);
+  }
+
+  for (const ov of overAgg.values()) {
+    if (ov.legal >= 6 && ov.runs === 0) {
+      const row = byBowler.get(ov.bowlerKey);
+      if (row) row.maidens += 1;
+    }
+  }
+
+  return Array.from(byBowler.values());
+}
+
 export function sanitizeId(raw: string): string {
   return (
     raw
@@ -372,6 +429,7 @@ export function subscribeTeams(
             totalPoints: Number(raw.totalPoints ?? 0),
             remainingPoints: Number(raw.remainingPoints ?? 0),
             playersCount: Number(raw.playersCount ?? 0),
+            active: raw.active === undefined ? true : Boolean(raw.active),
             isPublic: Boolean(raw.isPublic ?? true),
           };
         })
@@ -791,6 +849,7 @@ function buildTeamPayload(team: Omit<Team, 'id'>, uid: string) {
     totalPoints,
     remainingPoints,
     playersCount: clamp(Math.round(team.playersCount), 0, 100),
+    active: team.active !== false,
     isPublic: true,
     updatedBy: uid,
     updatedAt: serverTimestamp(),

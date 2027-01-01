@@ -52,6 +52,7 @@ export interface Team {
   totalPoints: number;
   remainingPoints: number;
   playersCount: number;
+  active?: boolean;
   isPublic: boolean;
 }
 

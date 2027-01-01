@@ -5,6 +5,7 @@ import {
   calcRequiredRunRate,
   calcRunRate,
   calcStrikeRate,
+  computeBowlerStats,
   formatOvers,
   groupOutcomesByOver,
 } from '../lib/cricketService';
@@ -38,7 +39,49 @@ export function LiveMatchCenter({
   const rrr = calcRequiredRunRate(live.target, live.runs, live.legalBalls, live.oversLimit);
   const ballsLeft = Math.max(0, live.oversLimit * 6 - live.legalBalls);
   const runsNeeded = Math.max(0, live.target - live.runs);
-  const bowlerOvers = formatOvers(live.bowlerLegalBalls);
+  const activeBowlerKey = live.bowlerName.trim().toLowerCase();
+  const bowlerRows = useMemo(() => {
+    const computed = computeBowlerStats(deliveries, live.inningsNumber || 1);
+    if (computed.length === 0) {
+      return [
+        {
+          name: live.bowlerName.trim(),
+          legalBalls: live.bowlerLegalBalls,
+          maidens: live.bowlerMaidens,
+          runs: live.bowlerRuns,
+          wickets: live.bowlerWickets,
+          isActive: Boolean(live.bowlerName.trim()),
+        },
+      ];
+    }
+    const rows = computed.map((r) => ({
+      ...r,
+      isActive: Boolean(activeBowlerKey) && r.name.trim().toLowerCase() === activeBowlerKey,
+    }));
+    if (
+      live.bowlerName.trim() &&
+      !rows.some((r) => r.name.trim().toLowerCase() === activeBowlerKey)
+    ) {
+      rows.push({
+        name: live.bowlerName.trim(),
+        legalBalls: 0,
+        maidens: 0,
+        runs: 0,
+        wickets: 0,
+        isActive: true,
+      });
+    }
+    return rows;
+  }, [
+    deliveries,
+    live.inningsNumber,
+    live.bowlerName,
+    live.bowlerLegalBalls,
+    live.bowlerMaidens,
+    live.bowlerRuns,
+    live.bowlerWickets,
+    activeBowlerKey,
+  ]);
 
   const playerPhotoMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -295,7 +338,7 @@ export function LiveMatchCenter({
                   </table>
 
                   <h3 className="font-display text-lg font-bold tracking-wide text-white mt-8 mb-4">
-                    Current Bowler
+                    Bowling Figures
                   </h3>
                   <table className="w-full text-left border-collapse">
                     <thead>
@@ -308,37 +351,51 @@ export function LiveMatchCenter({
                         <th className="py-2.5 pl-3 font-medium text-right">Econ</th>
                       </tr>
                     </thead>
-                    <tbody className="text-sm">
-                      <tr>
-                        <td className="py-3 pr-4 font-medium text-white">
-                          <div className="flex items-center gap-2.5">
-                            <PlayerAvatar
-                              name={live.bowlerName}
-                              photoUrl={photoFor(live.bowlerName)}
-                              size="sm"
-                              dark
-                            />
-                            <span className="truncate">
-                              {live.bowlerName.trim() || 'Select next bowler'}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {bowlerOvers}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {live.bowlerMaidens}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {live.bowlerRuns}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-white">
-                          {live.bowlerWickets}
-                        </td>
-                        <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {calcEconomy(live.bowlerRuns, live.bowlerLegalBalls)}
-                        </td>
-                      </tr>
+                    <tbody className="divide-y divide-white/10 text-sm">
+                      {bowlerRows.map((bowler, idx) => (
+                        <tr key={`${bowler.name || 'empty'}-${idx}`}>
+                          <td className="py-3 pr-4 font-medium text-white">
+                            <div className="flex items-center gap-2.5">
+                              <PlayerAvatar
+                                name={bowler.name}
+                                photoUrl={photoFor(bowler.name)}
+                                size="sm"
+                                dark
+                              />
+                              <span className="truncate">
+                                {bowler.name || 'Select next bowler'}
+                                {bowler.isActive && bowler.name ? (
+                                  <span className="text-[#E4B85E] ml-1">*</span>
+                                ) : null}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
+                            {formatOvers(bowler.legalBalls)}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
+                            {bowler.maidens}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
+                            {bowler.runs}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-white">
+                            {bowler.wickets}
+                          </td>
+                          <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#C9DAD0]">
+                            {calcEconomy(bowler.runs, bowler.legalBalls)}
+                          </td>
+                        </tr>
+                      ))}
+                      {deliveries.length > 0 &&
+                        !live.bowlerName.trim() &&
+                        live.status !== 'completed' && (
+                          <tr>
+                            <td className="py-3 pr-4 text-[#F5DF9A] text-xs" colSpan={6}>
+                              Over completed — waiting for next bowler selection.
+                            </td>
+                          </tr>
+                        )}
                     </tbody>
                   </table>
                 </div>

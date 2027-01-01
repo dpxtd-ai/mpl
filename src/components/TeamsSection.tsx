@@ -74,6 +74,7 @@ export function TeamsSection({
                       <div>
                         <p className="text-xs font-mono uppercase text-[#4B5B54] mb-1">
                           {team.shortCode} · {roster.length} {roster.length === 1 ? 'player' : 'players'} bought
+                          {team.active === false ? ' · Inactive' : ''}
                         </p>
                         <h3 className="font-display text-3xl font-bold tracking-tight text-[#141E1A]">
                           {team.name}

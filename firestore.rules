@@ -161,7 +161,7 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'name', 'shortCode', 'ownerName', 'totalPoints', 'remainingPoints',
-        'playersCount', 'isPublic', 'updatedBy', 'updatedAt'
+        'playersCount', 'active', 'isPublic', 'updatedBy', 'updatedAt'
       ])
       && isShortString(data.name, 2, 80)
       && isShortString(data.shortCode, 2, 6)
@@ -170,6 +170,7 @@ service cloud.firestore {
       && isNumberInRange(data.remainingPoints, 0, 10000000)
       && data.remainingPoints <= data.totalPoints
       && isNumberInRange(data.playersCount, 0, 100)
+      && (!('active' in data) || data.active is bool)
       && data.isPublic is bool
       && isShortString(data.updatedBy, 1, 128)
       && data.updatedBy == request.auth.uid
@@ -488,6 +489,8 @@ service cloud.firestore {
             && incoming().ownerName == existing().ownerName
             && incoming().totalPoints == existing().totalPoints
             && incoming().isPublic == existing().isPublic
+            && (!('active' in existing()) || existing().active == true)
+            && (!('active' in incoming()) || incoming().active == true)
             && incoming().remainingPoints <= existing().remainingPoints
             && incoming().playersCount == existing().playersCount + 1)
         );
