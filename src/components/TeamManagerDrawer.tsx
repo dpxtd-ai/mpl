@@ -208,6 +208,7 @@ export function TeamManagerDrawer({
   // Scorer state
   const [commentaryInput, setCommentaryInput] = useState('');
   const [draftLive, setDraftLive] = useState<LiveScore>(live);
+  const [latestMsgManual, setLatestMsgManual] = useState(false);
   const [confirmResetLive, setConfirmResetLive] = useState(false);
 
   // Addition-by-run / extra runs state
@@ -247,6 +248,7 @@ export function TeamManagerDrawer({
 
   useEffect(() => {
     setDraftLive(live);
+    setLatestMsgManual(false);
   }, [live]);
 
 
@@ -1136,25 +1138,94 @@ export function TeamManagerDrawer({
     });
   };
 
+  const isOpeningMessage = (text: string) => {
+    const trimmed = text.trim();
+    return trimmed.length === 0 || trimmed.startsWith('Match started!');
+  };
+
+  const formatOpeningMessage = (
+    state: LiveScore,
+    striker: string,
+    nonStriker: string,
+    bowler: string
+  ) =>
+    `Match started! ${state.tossSummary || 'Toss completed'}. Openers: ${striker} & ${nonStriker}. First over by ${bowler}.`.slice(
+      0,
+      240
+    );
+
+  const buildSyncedLatestMessage = (
+    state: LiveScore,
+    striker: string,
+    nonStriker: string,
+    bowler: string,
+    reason: 'players' | 'swap'
+  ) => {
+    if (isOpeningMessage(state.lastCommentary) || (state.legalBalls === 0 && state.recentBalls.length === 0)) {
+      return formatOpeningMessage(state, striker, nonStriker, bowler);
+    }
+    if (reason === 'swap') {
+      return `Strike swapped: ${striker} is now on strike, ${nonStriker} at non-striker end.`.slice(0, 240);
+    }
+    return `Crease updated: ${striker} & ${nonStriker} batting, ${bowler} bowling.`.slice(0, 240);
+  };
+
+  const handleCreaseFieldChange = (
+    field: 'strikerName' | 'nonStrikerName' | 'bowlerName',
+    value: string
+  ) => {
+    setDraftLive((prev) => {
+      const next = { ...prev, [field]: value };
+      if (!latestMsgManual) {
+        const s = next.strikerName.trim() || 'Striker';
+        const ns = next.nonStrikerName.trim() || 'Non-Striker';
+        const bw = next.bowlerName.trim() || 'Bowler';
+        next.lastCommentary = buildSyncedLatestMessage(prev, s, ns, bw, 'players');
+        if (prev.legalBalls === 0 && prev.recentBalls.length === 0 && prev.commentaryLog.length <= 1) {
+          next.commentaryLog = [next.lastCommentary];
+        }
+      }
+      return next;
+    });
+  };
+
   const handleSavePlayersOnCrease = async () => {
     if (!canScorer) return;
+    const prevLive = draftLive;
+    const s = draftLive.strikerName.trim() || 'Striker';
+    const ns = draftLive.nonStrikerName.trim() || 'Non-Striker';
+    const bw = draftLive.bowlerName.trim() || 'Bowler';
+    const nextCommentary = latestMsgManual
+      ? draftLive.lastCommentary.trim().slice(0, 240)
+      : buildSyncedLatestMessage(draftLive, s, ns, bw, 'players');
+    const nextLog =
+      draftLive.legalBalls === 0 &&
+      draftLive.recentBalls.length === 0 &&
+      draftLive.commentaryLog.length <= 1 &&
+      nextCommentary
+        ? [nextCommentary]
+        : draftLive.commentaryLog;
+    const updated: LiveScore = {
+      ...draftLive,
+      strikerName: s,
+      nonStrikerName: ns,
+      bowlerName: bw,
+      lastCommentary: nextCommentary,
+      commentaryLog: nextLog,
+    };
+    setDraftLive(updated);
     setBusy(true);
     setFeedback(null);
     try {
-      const updated: LiveScore = {
-        ...draftLive,
-        strikerName: draftLive.strikerName.trim() || 'Striker',
-        nonStrikerName: draftLive.nonStrikerName.trim() || 'Non-Striker',
-        bowlerName: draftLive.bowlerName.trim() || 'Bowler',
-      };
       if (isAdmin) {
         await saveLiveScore(updated);
       } else {
         await updateLiveScoreScoring(updated);
       }
-      setDraftLive(updated);
-      showNotice('ok', 'Saved striker, non-striker, and bowler names.');
+      setLatestMsgManual(false);
+      showNotice('ok', 'Saved player names and latest update message.');
     } catch (err) {
+      setDraftLive(prevLive);
       showNotice('err', err instanceof Error ? err.message : 'Could not save player names.');
     } finally {
       setBusy(false);
@@ -2446,19 +2517,40 @@ export function TeamManagerDrawer({
                     disabled={!canScorer || busy}
                     onClick={async () => {
                       const prevLive = draftLive;
+                      const nextStriker = draftLive.nonStrikerName.trim() || 'Striker';
+                      const nextNonStriker = draftLive.strikerName.trim() || 'Non-Striker';
+                      const nextBowler = draftLive.bowlerName.trim() || 'Bowler';
+                      const nextCommentary = latestMsgManual
+                        ? draftLive.lastCommentary.trim().slice(0, 240)
+                        : buildSyncedLatestMessage(
+                            draftLive,
+                            nextStriker,
+                            nextNonStriker,
+                            nextBowler,
+                            'swap'
+                          );
+                      const nextLog =
+                        draftLive.legalBalls === 0 &&
+                        draftLive.recentBalls.length === 0 &&
+                        draftLive.commentaryLog.length <= 1 &&
+                        nextCommentary
+                          ? [nextCommentary]
+                          : draftLive.commentaryLog;
                       const swapped: LiveScore = {
                         ...draftLive,
-                        strikerName: draftLive.nonStrikerName.trim() || 'Striker',
+                        strikerName: nextStriker,
                         strikerRuns: draftLive.nonStrikerRuns,
                         strikerBalls: draftLive.nonStrikerBalls,
                         strikerFours: draftLive.nonStrikerFours,
                         strikerSixes: draftLive.nonStrikerSixes,
-                        nonStrikerName: draftLive.strikerName.trim() || 'Non-Striker',
+                        nonStrikerName: nextNonStriker,
                         nonStrikerRuns: draftLive.strikerRuns,
                         nonStrikerBalls: draftLive.strikerBalls,
                         nonStrikerFours: draftLive.strikerFours,
                         nonStrikerSixes: draftLive.strikerSixes,
-                        bowlerName: draftLive.bowlerName.trim() || 'Bowler',
+                        bowlerName: nextBowler,
+                        lastCommentary: nextCommentary,
+                        commentaryLog: nextLog,
                       };
                       setDraftLive(swapped);
                       setBusy(true);
@@ -2469,6 +2561,7 @@ export function TeamManagerDrawer({
                         } else {
                           await updateLiveScoreScoring(swapped);
                         }
+                        setLatestMsgManual(false);
                         showNotice('ok', `Strike swapped: ${swapped.strikerName} is now on strike.`);
                       } catch (err) {
                         setDraftLive(prevLive);
@@ -2581,7 +2674,7 @@ export function TeamManagerDrawer({
                       key={`striker-${draftLive.battingShort}-${draftLive.battingTeam}`}
                       disabled={busy}
                       value={draftLive.strikerName}
-                      onChange={(next) => setDraftLive({ ...draftLive, strikerName: next })}
+                      onChange={(next) => handleCreaseFieldChange('strikerName', next)}
                       options={battingNameOptions}
                       placeholder="Select striker"
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
@@ -2593,7 +2686,7 @@ export function TeamManagerDrawer({
                       key={`nonstriker-${draftLive.battingShort}-${draftLive.battingTeam}`}
                       disabled={busy}
                       value={draftLive.nonStrikerName}
-                      onChange={(next) => setDraftLive({ ...draftLive, nonStrikerName: next })}
+                      onChange={(next) => handleCreaseFieldChange('nonStrikerName', next)}
                       options={battingNameOptions}
                       placeholder="Select non-striker"
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
@@ -2605,13 +2698,47 @@ export function TeamManagerDrawer({
                       key={`bowler-${draftLive.bowlingShort}-${draftLive.bowlingTeam}`}
                       disabled={busy}
                       value={draftLive.bowlerName}
-                      onChange={(next) => setDraftLive({ ...draftLive, bowlerName: next })}
+                      onChange={(next) => handleCreaseFieldChange('bowlerName', next)}
                       options={bowlingNameOptions}
                       placeholder="Select bowler"
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                     />
                   </label>
                 </div>
+                <label className="block text-[11px] text-[#4B5B54] space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Latest Update Message (auto-syncs with names &amp; swap, editable)</span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        const s = draftLive.strikerName.trim() || 'Striker';
+                        const ns = draftLive.nonStrikerName.trim() || 'Non-Striker';
+                        const bw = draftLive.bowlerName.trim() || 'Bowler';
+                        setLatestMsgManual(false);
+                        setDraftLive((prev) => ({
+                          ...prev,
+                          lastCommentary: buildSyncedLatestMessage(prev, s, ns, bw, 'players'),
+                        }));
+                      }}
+                      className="text-[11px] font-medium text-[#124E36] hover:underline disabled:opacity-40 cursor-pointer"
+                    >
+                      Auto-fill
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    maxLength={240}
+                    disabled={busy}
+                    value={draftLive.lastCommentary}
+                    onChange={(e) => {
+                      setLatestMsgManual(true);
+                      setDraftLive({ ...draftLive, lastCommentary: e.target.value });
+                    }}
+                    placeholder="Match started / crease update message shown on Live Score page"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                  />
+                </label>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
@@ -2619,7 +2746,7 @@ export function TeamManagerDrawer({
                     onClick={() => void handleSavePlayersOnCrease()}
                     className="px-3 py-1.5 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-50 cursor-pointer"
                   >
-                    Save Player Names
+                    Save Player Names &amp; Message
                   </button>
                   <span className="text-[11px] text-[#4B5B54]">
                     Format: <strong className="text-[#141E1A]">{draftLive.format}</strong> (from scheduled match)

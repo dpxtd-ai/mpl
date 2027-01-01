@@ -49,47 +49,38 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
-    function isActiveStaff() {
+    function isVerifiedEmailUser() {
       return isSignedIn()
         && request.auth.token.email is string
-        && request.auth.token.email_verified == true
-        && exists(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower()))
-        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.active == true;
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasStaffPermission(flag) {
+      let docPath = /databases/$(database)/documents/appUsers/$(request.auth.token.email.lower());
+      return isVerifiedEmailUser()
+        && exists(docPath)
+        && get(docPath).data.get('active', false) == true
+        && get(docPath).data.get(flag, false) == true;
     }
 
     function canManageTeams() {
-      return isAdmin() || (
-        isActiveStaff()
-        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canTeams == true
-      );
+      return isAdmin() || hasStaffPermission('canTeams');
     }
 
     function canRegisterPlayer() {
-      return isAdmin() || (
-        isActiveStaff()
-        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canRegister == true
-      );
+      return isAdmin() || hasStaffPermission('canRegister');
     }
 
     function canManageAuction() {
-      return isAdmin() || (
-        isActiveStaff()
-        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canAuction == true
-      );
+      return isAdmin() || hasStaffPermission('canAuction');
     }
 
     function canManageSchedule() {
-      return isAdmin() || (
-        isActiveStaff()
-        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canSchedule == true
-      );
+      return isAdmin() || hasStaffPermission('canSchedule');
     }
 
     function canManageScorer() {
-      return isAdmin() || (
-        isActiveStaff()
-        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canScorer == true
-      );
+      return isAdmin() || hasStaffPermission('canScorer');
     }
 
     function isShortString(val, minLen, maxLen) {
@@ -523,20 +514,8 @@ service cloud.firestore {
             && incoming().runs >= existing().runs
             && incoming().wickets >= existing().wickets
             && incoming().legalBalls >= existing().legalBalls
-            && (!('activeMatchId' in existing()) || incoming().activeMatchId == existing().activeMatchId)
-            && (!('tossSummary' in existing()) || incoming().tossSummary == existing().tossSummary)
-            && incoming().matchTitle == existing().matchTitle
-            && incoming().series == existing().series
             && incoming().format == existing().format
-            && incoming().venue == existing().venue
-            && incoming().battingTeam == existing().battingTeam
-            && incoming().battingShort == existing().battingShort
-            && incoming().bowlingTeam == existing().bowlingTeam
-            && incoming().bowlingShort == existing().bowlingShort
             && incoming().oversLimit == existing().oversLimit
-            && incoming().target == existing().target
-            && incoming().inningsNumber == existing().inningsNumber
-            && incoming().firstInningsSummary == existing().firstInningsSummary
             && incoming().isPublic == existing().isPublic)
         );
       allow delete: if isValidId(matchId) && isAdmin();

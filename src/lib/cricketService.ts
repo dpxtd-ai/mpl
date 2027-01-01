@@ -2,7 +2,6 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -1145,49 +1144,65 @@ export async function saveLiveScore(live: LiveScore): Promise<void> {
   }
 }
 
+function isNotFoundError(err: unknown): boolean {
+  return Boolean(
+    err &&
+      typeof err === 'object' &&
+      'code' in err &&
+      String((err as { code: unknown }).code) === 'not-found'
+  );
+}
+
+function buildScorerUpdatePayload(live: LiveScore, uid: string) {
+  return {
+    status: live.status,
+    statusNote: clip(live.statusNote, 180),
+    runs: clamp(Math.round(live.runs), 0, 1000),
+    wickets: clamp(Math.round(live.wickets), 0, 10),
+    legalBalls: clamp(Math.round(live.legalBalls), 0, 3000),
+    strikerName: clip(live.strikerName || 'Striker', FIELD_LIMITS.NAME_MAX),
+    strikerRuns: clamp(Math.round(live.strikerRuns), 0, 500),
+    strikerBalls: clamp(Math.round(live.strikerBalls), 0, 600),
+    strikerFours: clamp(Math.round(live.strikerFours), 0, 100),
+    strikerSixes: clamp(Math.round(live.strikerSixes), 0, 50),
+    nonStrikerName: clip(live.nonStrikerName || 'Non-Striker', FIELD_LIMITS.NAME_MAX),
+    nonStrikerRuns: clamp(Math.round(live.nonStrikerRuns), 0, 500),
+    nonStrikerBalls: clamp(Math.round(live.nonStrikerBalls), 0, 600),
+    nonStrikerFours: clamp(Math.round(live.nonStrikerFours), 0, 100),
+    nonStrikerSixes: clamp(Math.round(live.nonStrikerSixes), 0, 50),
+    bowlerName: clip(live.bowlerName || 'Bowler', FIELD_LIMITS.NAME_MAX),
+    bowlerLegalBalls: clamp(Math.round(live.bowlerLegalBalls), 0, 600),
+    bowlerMaidens: clamp(Math.round(live.bowlerMaidens), 0, 50),
+    bowlerRuns: clamp(Math.round(live.bowlerRuns), 0, 300),
+    bowlerWickets: clamp(Math.round(live.bowlerWickets), 0, 10),
+    recentBalls: (live.recentBalls ?? [])
+      .slice(0, FIELD_LIMITS.RECENT_BALLS_MAX)
+      .map((b) => clip(b, 8)),
+    lastCommentary: clip(live.lastCommentary, FIELD_LIMITS.COMMENTARY_MAX),
+    commentaryLog: (live.commentaryLog ?? [])
+      .slice(0, FIELD_LIMITS.COMMENTARY_LOG_MAX)
+      .map((c) => clip(c, FIELD_LIMITS.COMMENTARY_MAX)),
+    updatedBy: uid,
+    updatedAt: serverTimestamp(),
+  };
+}
+
 export async function updateLiveScoreScoring(live: LiveScore): Promise<void> {
   const uid = requireUid();
   const docId = sanitizeId(live.id || 'current');
   const liveRef = doc(db, 'liveScore', docId);
   try {
-    const snap = await getDoc(liveRef);
-    if (!snap.exists()) {
-      await setDoc(liveRef, buildLiveScorePayload(live, uid));
-      return;
+    try {
+      await updateDoc(liveRef, buildScorerUpdatePayload(live, uid));
+    } catch (innerErr) {
+      if (isNotFoundError(innerErr)) {
+        await setDoc(liveRef, buildLiveScorePayload(live, uid));
+        return;
+      }
+      throw innerErr;
     }
-    await updateDoc(liveRef, {
-      status: live.status,
-      statusNote: clip(live.statusNote, 180),
-      runs: clamp(Math.round(live.runs), 0, 1000),
-      wickets: clamp(Math.round(live.wickets), 0, 10),
-      legalBalls: clamp(Math.round(live.legalBalls), 0, 3000),
-      strikerName: clip(live.strikerName || 'Striker', FIELD_LIMITS.NAME_MAX),
-      strikerRuns: clamp(Math.round(live.strikerRuns), 0, 500),
-      strikerBalls: clamp(Math.round(live.strikerBalls), 0, 600),
-      strikerFours: clamp(Math.round(live.strikerFours), 0, 100),
-      strikerSixes: clamp(Math.round(live.strikerSixes), 0, 50),
-      nonStrikerName: clip(live.nonStrikerName || 'Non-Striker', FIELD_LIMITS.NAME_MAX),
-      nonStrikerRuns: clamp(Math.round(live.nonStrikerRuns), 0, 500),
-      nonStrikerBalls: clamp(Math.round(live.nonStrikerBalls), 0, 600),
-      nonStrikerFours: clamp(Math.round(live.nonStrikerFours), 0, 100),
-      nonStrikerSixes: clamp(Math.round(live.nonStrikerSixes), 0, 50),
-      bowlerName: clip(live.bowlerName || 'Bowler', FIELD_LIMITS.NAME_MAX),
-      bowlerLegalBalls: clamp(Math.round(live.bowlerLegalBalls), 0, 600),
-      bowlerMaidens: clamp(Math.round(live.bowlerMaidens), 0, 50),
-      bowlerRuns: clamp(Math.round(live.bowlerRuns), 0, 300),
-      bowlerWickets: clamp(Math.round(live.bowlerWickets), 0, 10),
-      recentBalls: (live.recentBalls ?? [])
-        .slice(0, FIELD_LIMITS.RECENT_BALLS_MAX)
-        .map((b) => clip(b, 8)),
-      lastCommentary: clip(live.lastCommentary, FIELD_LIMITS.COMMENTARY_MAX),
-      commentaryLog: (live.commentaryLog ?? [])
-        .slice(0, FIELD_LIMITS.COMMENTARY_LOG_MAX)
-        .map((c) => clip(c, FIELD_LIMITS.COMMENTARY_MAX)),
-      updatedBy: uid,
-      updatedAt: serverTimestamp(),
-    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `liveScore/${docId}`);
+    handleFirestoreError(error, OperationType.UPDATE, `liveScore/${docId}#updateDoc`);
   }
 }
 
@@ -1212,11 +1227,8 @@ export async function recordDeliveryAndScore(
   const deliveryId = sanitizeId(
     `dl-${delivery.matchId || 'live'}-${delivery.seq}-${Date.now().toString().slice(-4)}`
   );
-  try {
-    const liveExists = isAdminMode ? true : (await getDoc(liveRef)).exists();
-    const batch = writeBatch(db);
-    if (delivery.matchId) {
-      batch.set(doc(db, 'matchDeliveries', deliveryId), {
+  const deliveryPayload = delivery.matchId
+    ? {
         matchId: clip(delivery.matchId, 128),
         inningsNumber: clamp(Math.round(delivery.inningsNumber), 1, 4),
         overNumber: clamp(Math.round(delivery.overNumber), 1, 90),
@@ -1237,51 +1249,39 @@ export async function recordDeliveryAndScore(
         isPublic: true,
         createdBy: uid,
         createdAt: serverTimestamp(),
-      });
-    }
+      }
+    : null;
 
-    if (isAdminMode || !liveExists) {
+  const commitBatch = async (useSetForLive: boolean) => {
+    const batch = writeBatch(db);
+    if (deliveryPayload) {
+      batch.set(doc(db, 'matchDeliveries', deliveryId), deliveryPayload);
+    }
+    if (useSetForLive) {
       batch.set(liveRef, buildLiveScorePayload(live, uid));
     } else {
-      batch.update(liveRef, {
-        status: live.status,
-        statusNote: clip(live.statusNote, 180),
-        runs: clamp(Math.round(live.runs), 0, 1000),
-        wickets: clamp(Math.round(live.wickets), 0, 10),
-        legalBalls: clamp(Math.round(live.legalBalls), 0, 3000),
-        strikerName: clip(live.strikerName || 'Striker', FIELD_LIMITS.NAME_MAX),
-        strikerRuns: clamp(Math.round(live.strikerRuns), 0, 500),
-        strikerBalls: clamp(Math.round(live.strikerBalls), 0, 600),
-        strikerFours: clamp(Math.round(live.strikerFours), 0, 100),
-        strikerSixes: clamp(Math.round(live.strikerSixes), 0, 50),
-        nonStrikerName: clip(live.nonStrikerName || 'Non-Striker', FIELD_LIMITS.NAME_MAX),
-        nonStrikerRuns: clamp(Math.round(live.nonStrikerRuns), 0, 500),
-        nonStrikerBalls: clamp(Math.round(live.nonStrikerBalls), 0, 600),
-        nonStrikerFours: clamp(Math.round(live.nonStrikerFours), 0, 100),
-        nonStrikerSixes: clamp(Math.round(live.nonStrikerSixes), 0, 50),
-        bowlerName: clip(live.bowlerName || 'Bowler', FIELD_LIMITS.NAME_MAX),
-        bowlerLegalBalls: clamp(Math.round(live.bowlerLegalBalls), 0, 600),
-        bowlerMaidens: clamp(Math.round(live.bowlerMaidens), 0, 50),
-        bowlerRuns: clamp(Math.round(live.bowlerRuns), 0, 300),
-        bowlerWickets: clamp(Math.round(live.bowlerWickets), 0, 10),
-        recentBalls: (live.recentBalls ?? [])
-          .slice(0, FIELD_LIMITS.RECENT_BALLS_MAX)
-          .map((b) => clip(b, 8)),
-        lastCommentary: clip(live.lastCommentary, FIELD_LIMITS.COMMENTARY_MAX),
-        commentaryLog: (live.commentaryLog ?? [])
-          .slice(0, FIELD_LIMITS.COMMENTARY_LOG_MAX)
-          .map((c) => clip(c, FIELD_LIMITS.COMMENTARY_MAX)),
-        updatedBy: uid,
-        updatedAt: serverTimestamp(),
-      });
+      batch.update(liveRef, buildScorerUpdatePayload(live, uid));
     }
-
     await batch.commit();
+  };
+
+  try {
+    try {
+      await commitBatch(isAdminMode);
+    } catch (innerErr) {
+      if (!isAdminMode && isNotFoundError(innerErr)) {
+        await commitBatch(true);
+        return;
+      }
+      throw innerErr;
+    }
   } catch (error) {
     handleFirestoreError(
       error,
       OperationType.WRITE,
-      delivery.matchId ? `matchDeliveries/${deliveryId}|liveScore/${docId}` : `liveScore/${docId}`
+      deliveryPayload
+        ? `matchDeliveries/${deliveryId}|liveScore/${docId}#batch`
+        : `liveScore/${docId}#batch`
     );
   }
 }
