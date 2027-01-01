@@ -249,14 +249,6 @@ export function TeamManagerDrawer({
     setDraftLive(live);
   }, [live]);
 
-  useEffect(() => {
-    if (!auctionPlayerId && players.length > 0) {
-      const activePool = players.filter((p) => p.inCurrentAuction !== false);
-      const firstUnsold = activePool.find((p) => p.auctionStatus === 'unsold') ?? activePool[0] ?? players[0];
-      setAuctionPlayerId(firstUnsold.id);
-      setAuctionBuyPoints(String(firstUnsold.basePoints || 500));
-    }
-  }, [players, auctionPlayerId]);
 
   useEffect(() => {
     if (!auctionTeamId && teams.length > 0) {
@@ -296,6 +288,27 @@ export function TeamManagerDrawer({
   const canSchedule = isAdmin || (isActiveStaff && Boolean(appUser?.canSchedule));
   const canScorer = isAdmin || (isActiveStaff && Boolean(appUser?.canScorer));
   const hasAnyStaffPerm = canTeams || canRegister || canAuction || canSchedule || canScorer;
+
+  useEffect(() => {
+    const activePool = players.filter((p) => p.inCurrentAuction !== false);
+    const selectablePool = isAdmin
+      ? activePool
+      : activePool.filter((p) => p.auctionStatus === 'unsold');
+
+    if (auctionPlayerId && !selectablePool.some((p) => p.id === auctionPlayerId)) {
+      const next = selectablePool.find((p) => p.auctionStatus === 'unsold') ?? selectablePool[0];
+      setAuctionPlayerId(next?.id ?? '');
+      if (next) setAuctionBuyPoints(String(next.basePoints || 500));
+      return;
+    }
+
+    if (!auctionPlayerId && selectablePool.length > 0) {
+      const firstUnsold =
+        selectablePool.find((p) => p.auctionStatus === 'unsold') ?? selectablePool[0];
+      setAuctionPlayerId(firstUnsold.id);
+      setAuctionBuyPoints(String(firstUnsold.basePoints || 500));
+    }
+  }, [players, auctionPlayerId, isAdmin]);
 
   const visibleTabs: Array<{ id: ManagerTab; label: string }> = isAdmin
     ? [

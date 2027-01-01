@@ -49,36 +49,47 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
-    function userAccessDoc() {
-      return get(/databases/$(database)/documents/appUsers/$(authEmailLower())).data;
-    }
-
     function isActiveStaff() {
       return isSignedIn()
         && request.auth.token.email is string
         && request.auth.token.email_verified == true
-        && exists(/databases/$(database)/documents/appUsers/$(authEmailLower()))
-        && userAccessDoc().active == true;
+        && exists(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.active == true;
     }
 
     function canManageTeams() {
-      return isAdmin() || (isActiveStaff() && userAccessDoc().canTeams == true);
+      return isAdmin() || (
+        isActiveStaff()
+        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canTeams == true
+      );
     }
 
     function canRegisterPlayer() {
-      return isAdmin() || (isActiveStaff() && userAccessDoc().canRegister == true);
+      return isAdmin() || (
+        isActiveStaff()
+        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canRegister == true
+      );
     }
 
     function canManageAuction() {
-      return isAdmin() || (isActiveStaff() && userAccessDoc().canAuction == true);
+      return isAdmin() || (
+        isActiveStaff()
+        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canAuction == true
+      );
     }
 
     function canManageSchedule() {
-      return isAdmin() || (isActiveStaff() && userAccessDoc().canSchedule == true);
+      return isAdmin() || (
+        isActiveStaff()
+        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canSchedule == true
+      );
     }
 
     function canManageScorer() {
-      return isAdmin() || (isActiveStaff() && userAccessDoc().canScorer == true);
+      return isAdmin() || (
+        isActiveStaff()
+        && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canScorer == true
+      );
     }
 
     function isShortString(val, minLen, maxLen) {
@@ -457,9 +468,11 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (canManageAuction()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'remainingPoints', 'playersCount', 'updatedBy', 'updatedAt'
-            ])
+            && incoming().name == existing().name
+            && incoming().shortCode == existing().shortCode
+            && incoming().ownerName == existing().ownerName
+            && incoming().totalPoints == existing().totalPoints
+            && incoming().isPublic == existing().isPublic
             && incoming().remainingPoints <= existing().remainingPoints
             && incoming().playersCount == existing().playersCount + 1)
         );
@@ -477,9 +490,11 @@ service cloud.firestore {
           (canManageAuction()
             && existing().auctionStatus == 'unsold'
             && incoming().auctionStatus == 'sold'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'soldPoints', 'auctionStatus', 'teamId', 'teamName', 'updatedBy', 'updatedAt'
-            ]))
+            && incoming().name == existing().name
+            && incoming().jerseyNumber == existing().jerseyNumber
+            && incoming().role == existing().role
+            && incoming().basePoints == existing().basePoints
+            && incoming().isPublic == existing().isPublic)
         );
       allow delete: if isValidId(playerId) && isAdmin();
     }
@@ -493,7 +508,11 @@ service cloud.firestore {
     }
 
     match /liveScore/{matchId} {
-      allow get: if isValidId(matchId) && (existing().isPublic == true || isAdmin());
+      allow get: if isValidId(matchId) && (
+        (resource != null && existing().isPublic == true) ||
+        isAdmin() ||
+        (resource == null && canManageScorer())
+      );
       allow list: if existing().isPublic == true || isAdmin();
       allow create: if isValidId(matchId) && isValidLiveScore(incoming()) && canManageScorer();
       allow update: if isValidId(matchId)
@@ -504,15 +523,21 @@ service cloud.firestore {
             && incoming().runs >= existing().runs
             && incoming().wickets >= existing().wickets
             && incoming().legalBalls >= existing().legalBalls
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'statusNote',
-              'runs', 'wickets', 'legalBalls',
-              'strikerName', 'strikerRuns', 'strikerBalls', 'strikerFours', 'strikerSixes',
-              'nonStrikerName', 'nonStrikerRuns', 'nonStrikerBalls', 'nonStrikerFours', 'nonStrikerSixes',
-              'bowlerName', 'bowlerLegalBalls', 'bowlerMaidens', 'bowlerRuns', 'bowlerWickets',
-              'recentBalls', 'lastCommentary', 'commentaryLog',
-              'updatedBy', 'updatedAt'
-            ]))
+            && (!('activeMatchId' in existing()) || incoming().activeMatchId == existing().activeMatchId)
+            && (!('tossSummary' in existing()) || incoming().tossSummary == existing().tossSummary)
+            && incoming().matchTitle == existing().matchTitle
+            && incoming().series == existing().series
+            && incoming().format == existing().format
+            && incoming().venue == existing().venue
+            && incoming().battingTeam == existing().battingTeam
+            && incoming().battingShort == existing().battingShort
+            && incoming().bowlingTeam == existing().bowlingTeam
+            && incoming().bowlingShort == existing().bowlingShort
+            && incoming().oversLimit == existing().oversLimit
+            && incoming().target == existing().target
+            && incoming().inningsNumber == existing().inningsNumber
+            && incoming().firstInningsSummary == existing().firstInningsSummary
+            && incoming().isPublic == existing().isPublic)
         );
       allow delete: if isValidId(matchId) && isAdmin();
     }
