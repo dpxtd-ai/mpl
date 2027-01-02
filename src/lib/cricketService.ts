@@ -37,12 +37,29 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 function clip(val: string, max: number): string {
-  return val.trim().slice(0, max);
+  return String(val ?? '').trim().slice(0, max);
+}
+
+function clipMin(val: string, min: number, fallback: string, max: number): string {
+  const cleaned = clip(val, max);
+  if (cleaned.length >= min) return cleaned;
+  return clip(fallback, max);
 }
 
 function clamp(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;
   return Math.max(min, Math.min(max, val));
+}
+
+function isValidFirestoreId(id: string): boolean {
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code: unknown }).code) : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  return code === 'permission-denied' || msg.includes('Missing or insufficient permissions');
 }
 
 export function fixSpelling(raw: string): string {
@@ -1194,20 +1211,21 @@ function buildPlayerPayload(player: Omit<Player, 'id'>, uid: string) {
 }
 
 function buildMatchPayload(fixture: Omit<MatchFixture, 'id'>, uid: string) {
+  const fmt = fixture.format === 'Underarm' ? 'Underarm' : 'Overarm';
   return {
     teamAId: clip(fixture.teamAId, 128),
-    teamAName: clip(fixture.teamAName, FIELD_LIMITS.NAME_MAX),
-    teamAShort: clip(fixture.teamAShort.toUpperCase() || 'TMA', FIELD_LIMITS.SHORT_MAX),
+    teamAName: clipMin(fixture.teamAName, 2, 'Team A', FIELD_LIMITS.NAME_MAX),
+    teamAShort: clipMin((fixture.teamAShort || '').toUpperCase(), 2, 'TMA', FIELD_LIMITS.SHORT_MAX),
     teamBId: clip(fixture.teamBId, 128),
-    teamBName: clip(fixture.teamBName, FIELD_LIMITS.NAME_MAX),
-    teamBShort: clip(fixture.teamBShort.toUpperCase() || 'TMB', FIELD_LIMITS.SHORT_MAX),
-    format: fixture.format === 'Underarm' ? 'Underarm' : 'Overarm',
+    teamBName: clipMin(fixture.teamBName, 2, 'Team B', FIELD_LIMITS.NAME_MAX),
+    teamBShort: clipMin((fixture.teamBShort || '').toUpperCase(), 2, 'TMB', FIELD_LIMITS.SHORT_MAX),
+    format: fmt,
     overs: clamp(Math.round(fixture.overs), 1, 90),
-    date: clip(fixture.date, 40),
-    time: clip(fixture.time, 20),
-    venue: clip(fixture.venue, FIELD_LIMITS.VENUE_MAX),
+    date: clipMin(fixture.date, 2, 'TBD', 40),
+    time: clipMin(fixture.time, 2, 'TBD', 20),
+    venue: clipMin(fixture.venue, 2, 'Mothawada', FIELD_LIMITS.VENUE_MAX),
     status: fixture.status,
-    series: clip(fixture.series || `${fixture.format} League`, FIELD_LIMITS.NAME_MAX),
+    series: clipMin(fixture.series || `${fmt} League`, 2, `${fmt} League`, FIELD_LIMITS.NAME_MAX),
     teamAScore: clip(fixture.teamAScore, 30),
     teamBScore: clip(fixture.teamBScore, 30),
     resultSummary: clip(fixture.resultSummary, FIELD_LIMITS.RESULT_MAX),
@@ -1223,21 +1241,22 @@ function buildMatchPayload(fixture: Omit<MatchFixture, 'id'>, uid: string) {
 }
 
 function buildLiveScorePayload(live: Omit<LiveScore, 'id'>, uid: string) {
+  const fmt = live.format === 'Underarm' ? 'Underarm' : 'Overarm';
   return {
     activeMatchId: clip(live.activeMatchId || '', 128),
-    matchTitle: clip(live.matchTitle, 100),
-    series: clip(live.series, FIELD_LIMITS.NAME_MAX),
-    format: live.format === 'Underarm' ? 'Underarm' : 'Overarm',
-    venue: clip(live.venue, FIELD_LIMITS.VENUE_MAX),
+    matchTitle: clipMin(live.matchTitle, 2, 'Live Match', 100),
+    series: clipMin(live.series, 2, `${fmt} League`, FIELD_LIMITS.NAME_MAX),
+    format: fmt,
+    venue: clipMin(live.venue, 2, 'Mothawada', FIELD_LIMITS.VENUE_MAX),
     status: live.status,
     statusNote: clip(live.statusNote, 180),
     tossSummary: clip(live.tossSummary || '', 160),
     assignedScorerEmail: clip((live.assignedScorerEmail || '').toLowerCase(), 120),
     assignedScorerName: clip(live.assignedScorerName || '', FIELD_LIMITS.NAME_MAX),
-    battingTeam: clip(live.battingTeam || 'TBD', 50),
-    battingShort: clip((live.battingShort || 'TBD').toUpperCase(), FIELD_LIMITS.SHORT_MAX),
-    bowlingTeam: clip(live.bowlingTeam || 'TBD', 50),
-    bowlingShort: clip((live.bowlingShort || 'TBD').toUpperCase(), FIELD_LIMITS.SHORT_MAX),
+    battingTeam: clipMin(live.battingTeam, 2, 'TBD', 50),
+    battingShort: clipMin((live.battingShort || '').toUpperCase(), 2, 'TBD', FIELD_LIMITS.SHORT_MAX),
+    bowlingTeam: clipMin(live.bowlingTeam, 2, 'TBD', 50),
+    bowlingShort: clipMin((live.bowlingShort || '').toUpperCase(), 2, 'TBD', FIELD_LIMITS.SHORT_MAX),
     runs: clamp(Math.round(live.runs), 0, 1000),
     wickets: clamp(Math.round(live.wickets), 0, 10),
     legalBalls: clamp(Math.round(live.legalBalls), 0, 3000),
@@ -1262,11 +1281,11 @@ function buildLiveScorePayload(live: Omit<LiveScore, 'id'>, uid: string) {
     bowlerWickets: clamp(Math.round(live.bowlerWickets), 0, 10),
     recentBalls: (live.recentBalls ?? [])
       .slice(0, FIELD_LIMITS.RECENT_BALLS_MAX)
-      .map((b) => clip(b, 8)),
+      .map((b) => clip(String(b ?? ''), 8)),
     lastCommentary: clip(live.lastCommentary, FIELD_LIMITS.COMMENTARY_MAX),
     commentaryLog: (live.commentaryLog ?? [])
       .slice(0, FIELD_LIMITS.COMMENTARY_LOG_MAX)
-      .map((c) => clip(c, FIELD_LIMITS.COMMENTARY_MAX)),
+      .map((c) => clip(String(c ?? ''), FIELD_LIMITS.COMMENTARY_MAX)),
     isPublic: true,
     updatedBy: uid,
     updatedAt: serverTimestamp(),
@@ -2283,18 +2302,13 @@ export async function rollbackLastDelivery(
   };
 
   const reopenedMatch = Boolean(fixture && fixture.status === 'completed');
-
-  try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'matchDeliveries', removedDelivery.id));
-    batch.set(
-      doc(db, 'liveScore', sanitizeId(currentLive.id || fixture?.id || 'current')),
-      buildLiveScorePayload(nextLive, uid)
-    );
-    if (fixture && reopenedMatch) {
-      batch.set(
-        doc(db, 'matches', fixture.id),
-        buildMatchPayload(
+  const deliveryDocId = removedDelivery.id;
+  const liveDocId = sanitizeId(currentLive.id || fixture?.id || 'current');
+  const fixtureDocId = fixture ? fixture.id : '';
+  const livePayload = buildLiveScorePayload(nextLive, uid);
+  const matchPayload =
+    fixture && reopenedMatch
+      ? buildMatchPayload(
           {
             ...fixture,
             status: 'live',
@@ -2303,12 +2317,74 @@ export async function rollbackLastDelivery(
           },
           uid
         )
-      );
+      : null;
+
+  const commitRollbackBatch = async () => {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'matchDeliveries', deliveryDocId));
+    batch.set(doc(db, 'liveScore', liveDocId), livePayload);
+    if (fixtureDocId && matchPayload) {
+      batch.set(doc(db, 'matches', fixtureDocId), matchPayload);
     }
     await batch.commit();
+  };
+
+  try {
+    try {
+      await commitRollbackBatch();
+    } catch (innerErr) {
+      if (isPermissionDeniedError(innerErr) && auth.currentUser) {
+        await auth.currentUser.getIdToken(true);
+        await commitRollbackBatch();
+      } else {
+        throw innerErr;
+      }
+    }
     return { nextLive, removedDelivery, revertedInnings, reopenedMatch };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `match-rollback/${removedDelivery.id}`);
+    let diag = '';
+    try {
+      const u = auth.currentUser;
+      const tokenRes = u ? await u.getIdTokenResult() : null;
+      const tokenEmail = String(tokenRes?.claims?.email ?? '');
+      const tokenVerified = Boolean(tokenRes?.claims?.email_verified);
+      const issues: string[] = [];
+      if (!isValidFirestoreId(deliveryDocId)) issues.push(`badDelId:${deliveryDocId}`);
+      if (!isValidFirestoreId(liveDocId)) issues.push(`badLiveId:${liveDocId}`);
+      if (reopenedMatch && !isValidFirestoreId(fixtureDocId)) issues.push(`badFixId:${fixtureDocId}`);
+      const chkStr = (label: string, v: unknown, min: number, max: number) => {
+        if (typeof v !== 'string' || v.length < min || v.length > max) {
+          issues.push(`${label}:${typeof v}(${typeof v === 'string' ? v.length : String(v)})`);
+        }
+      };
+      chkStr('live.matchTitle', livePayload.matchTitle, 2, 100);
+      chkStr('live.series', livePayload.series, 2, 80);
+      chkStr('live.venue', livePayload.venue, 2, 120);
+      chkStr('live.battingTeam', livePayload.battingTeam, 2, 50);
+      chkStr('live.battingShort', livePayload.battingShort, 2, 6);
+      chkStr('live.bowlingTeam', livePayload.bowlingTeam, 2, 50);
+      chkStr('live.bowlingShort', livePayload.bowlingShort, 2, 6);
+      chkStr('live.statusNote', livePayload.statusNote, 0, 180);
+      chkStr('live.firstInningsSummary', livePayload.firstInningsSummary, 0, 80);
+      chkStr('live.lastCommentary', livePayload.lastCommentary, 0, 240);
+      if (matchPayload) {
+        chkStr('fix.teamAName', matchPayload.teamAName, 2, 80);
+        chkStr('fix.teamAShort', matchPayload.teamAShort, 2, 6);
+        chkStr('fix.teamBName', matchPayload.teamBName, 2, 80);
+        chkStr('fix.teamBShort', matchPayload.teamBShort, 2, 6);
+        chkStr('fix.date', matchPayload.date, 2, 40);
+        chkStr('fix.time', matchPayload.time, 2, 20);
+        chkStr('fix.venue', matchPayload.venue, 2, 120);
+        chkStr('fix.series', matchPayload.series, 2, 80);
+      }
+      const delSnap = await getDoc(doc(db, 'matchDeliveries', deliveryDocId)).catch(() => null);
+      const liveSnap = await getDoc(doc(db, 'liveScore', liveDocId)).catch(() => null);
+      const fixSnap = fixtureDocId ? await getDoc(doc(db, 'matches', fixtureDocId)).catch(() => null) : null;
+      diag = `|diag:tok=${tokenEmail}(v=${tokenVerified}),del=${delSnap ? (delSnap.exists() ? 'yes' : 'no') : 'err'},live=${liveDocId}(${liveSnap ? (liveSnap.exists() ? 'yes' : 'no') : 'err'}),fix=${fixtureDocId || 'none'}(reopen=${reopenedMatch},${fixSnap ? (fixSnap.exists() ? 'yes' : 'no') : 'err'}),issues=${issues.length ? issues.join(',') : 'none'}`;
+    } catch (dErr) {
+      diag = `|diagErr:${dErr instanceof Error ? dErr.message : String(dErr)}`;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `match-rollback/${deliveryDocId}${diag}`);
   }
 }
 
