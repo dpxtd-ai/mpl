@@ -1115,12 +1115,12 @@ export function subscribeHomeSlides(
 
 function buildTeamProfilePayload(profile: Omit<TeamProfile, 'id'>, uid: string) {
   return {
-    name: clip(profile.name, FIELD_LIMITS.NAME_MAX),
+    name: clipMin(profile.name, 2, 'Mothawada Premier League', FIELD_LIMITS.NAME_MAX),
     tagline: clip(profile.tagline, FIELD_LIMITS.TAGLINE_MAX),
     founded: clamp(Math.round(profile.founded), 1800, 2100),
-    division: clip(profile.division, FIELD_LIMITS.NAME_MAX),
-    homeGround: clip(profile.homeGround, 100),
-    city: clip(profile.city, FIELD_LIMITS.NAME_MAX),
+    division: clipMin(profile.division, 2, 'MPL Division', FIELD_LIMITS.NAME_MAX),
+    homeGround: clipMin(profile.homeGround, 2, 'Mothawada', 100),
+    city: clipMin(profile.city, 2, 'Mothawada', FIELD_LIMITS.NAME_MAX),
     captain: clip(profile.captain, FIELD_LIMITS.NAME_MAX),
     headCoach: clip(profile.headCoach, FIELD_LIMITS.NAME_MAX),
     capacity: clamp(Math.round(profile.capacity), 0, 200000),
@@ -1129,7 +1129,7 @@ function buildTeamProfilePayload(profile: Omit<TeamProfile, 'id'>, uid: string) 
     wins: clamp(Math.round(profile.wins), 0, 1000),
     losses: clamp(Math.round(profile.losses), 0, 1000),
     draws: clamp(Math.round(profile.draws), 0, 1000),
-    netRunRate: clip(profile.netRunRate || '0.00', 16),
+    netRunRate: clipMin(profile.netRunRate, 1, '0.00', 16),
     totalRuns: clamp(Math.round(profile.totalRuns), 0, 1000000),
     totalWickets: clamp(Math.round(profile.totalWickets), 0, 10000),
     quote: clip(profile.quote, FIELD_LIMITS.QUOTE_MAX),
@@ -1144,8 +1144,8 @@ function buildTeamPayload(team: Omit<Team, 'id'>, uid: string) {
   const totalPoints = clamp(Math.round(team.totalPoints), 0, 10000000);
   const remainingPoints = clamp(Math.round(team.remainingPoints), 0, totalPoints);
   return {
-    name: clip(team.name, FIELD_LIMITS.NAME_MAX),
-    shortCode: clip(team.shortCode.toUpperCase() || 'TM', FIELD_LIMITS.SHORT_MAX),
+    name: clipMin(team.name, 2, 'Team', FIELD_LIMITS.NAME_MAX),
+    shortCode: clipMin((team.shortCode || '').toUpperCase(), 2, 'TM', FIELD_LIMITS.SHORT_MAX),
     ownerName: clip(team.ownerName, FIELD_LIMITS.NAME_MAX),
     totalPoints,
     remainingPoints,
@@ -1159,10 +1159,10 @@ function buildTeamPayload(team: Omit<Team, 'id'>, uid: string) {
 
 function buildPlayerPayload(player: Omit<Player, 'id'>, uid: string) {
   return {
-    name: clip(player.name, FIELD_LIMITS.NAME_MAX),
+    name: clipMin(player.name, 2, 'Player', FIELD_LIMITS.NAME_MAX),
     jerseyNumber: clamp(Math.round(player.jerseyNumber), 0, 99),
     role: player.role,
-    battingStyle: clip(player.battingStyle || 'Right-hand bat', 60),
+    battingStyle: clipMin(player.battingStyle, 2, 'Right-hand bat', 60),
     bowlingStyle: clip(player.bowlingStyle || 'None', 60),
     photoUrl: clip(normalizePhotoUrl(player.photoUrl || ''), FIELD_LIMITS.PHOTO_URL_MAX),
     basePoints: clamp(Math.round(player.basePoints), 0, 10000000),
@@ -1173,15 +1173,15 @@ function buildPlayerPayload(player: Omit<Player, 'id'>, uid: string) {
     matches: clamp(Math.round(player.matches), 0, 1000),
     innings: clamp(Math.round(player.innings), 0, 2000),
     runs: clamp(Math.round(player.runs), 0, 50000),
-    highScore: clip(player.highScore || '0', 16),
-    battingAvg: clamp(Number(player.battingAvg.toFixed(1)), 0, 300),
-    strikeRate: clamp(Number(player.strikeRate.toFixed(1)), 0, 500),
+    highScore: clipMin(player.highScore, 1, '0', 16),
+    battingAvg: clamp(Number((player.battingAvg || 0).toFixed(1)), 0, 300),
+    strikeRate: clamp(Number((player.strikeRate || 0).toFixed(1)), 0, 500),
     fifties: clamp(Math.round(player.fifties), 0, 500),
     hundreds: clamp(Math.round(player.hundreds), 0, 200),
     wickets: clamp(Math.round(player.wickets), 0, 2000),
-    bowlingAvg: clamp(Number(player.bowlingAvg.toFixed(1)), 0, 300),
-    economy: clamp(Number(player.economy.toFixed(2)), 0, 50),
-    bestBowling: clip(player.bestBowling || '-', 16),
+    bowlingAvg: clamp(Number((player.bowlingAvg || 0).toFixed(1)), 0, 300),
+    economy: clamp(Number((player.economy || 0).toFixed(2)), 0, 50),
+    bestBowling: clipMin(player.bestBowling, 1, '-', 16),
     catches: clamp(Math.round(player.catches), 0, 1000),
     isCaptain: Boolean(player.isCaptain),
     recentScores: (player.recentScores ?? [])
@@ -1687,13 +1687,16 @@ async function collectScorerDenyDiag(docId: string, live: LiveScore): Promise<st
   }
 }
 
-export async function updateLiveScoreScoring(live: LiveScore): Promise<void> {
+export async function updateLiveScoreScoring(
+  live: LiveScore,
+  includeInningsTransition = false
+): Promise<void> {
   const uid = requireUid();
   const docId = sanitizeId(live.id || 'current');
   const liveRef = doc(db, 'liveScore', docId);
   try {
     try {
-      await updateDoc(liveRef, buildScorerUpdatePayload(live, uid));
+      await updateDoc(liveRef, buildScorerUpdatePayload(live, uid, includeInningsTransition));
     } catch (innerErr) {
       if (isNotFoundError(innerErr)) {
         await setDoc(liveRef, buildLiveScorePayload(live, uid));
@@ -2103,8 +2106,8 @@ export async function completeMatchAndSyncStats(
             tossSummary: live.tossSummary || fixture.tossSummary,
             resultSummary,
             playerOfMatch: motm,
-            assignedScorerEmail: fixture.assignedScorerEmail || live.assignedScorerEmail || '',
-            assignedScorerName: fixture.assignedScorerName || live.assignedScorerName || '',
+            assignedScorerEmail: fixture.assignedScorerEmail ?? '',
+            assignedScorerName: fixture.assignedScorerName ?? '',
           },
           uid
         )
@@ -2116,8 +2119,8 @@ export async function completeMatchAndSyncStats(
             ...live,
             status: 'completed',
             statusNote: completedStatusNote,
-            assignedScorerEmail: live.assignedScorerEmail || fixture.assignedScorerEmail || '',
-            assignedScorerName: live.assignedScorerName || fixture.assignedScorerName || '',
+            assignedScorerEmail: live.assignedScorerEmail ?? '',
+            assignedScorerName: live.assignedScorerName ?? '',
           },
           uid
         )
@@ -2657,7 +2660,7 @@ export async function replacePlayersWithFreshExcel(
       hour: '2-digit',
       minute: '2-digit',
     });
-    const leagueName = clip(leagueNameRaw || DEFAULT_TEAM_PROFILE.name, 100);
+    const leagueName = clipMin(leagueNameRaw || DEFAULT_TEAM_PROFILE.name, 1, 'MPL', 100);
     const monthYear = clip(
       monthYearRaw || now.toLocaleString(undefined, { month: 'long', year: 'numeric' }),
       40

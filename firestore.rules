@@ -508,7 +508,7 @@ service cloud.firestore {
           isAdmin() ||
           (canManageAuction()
             && incoming().name == existing().name
-            && incoming().shortCode == existing().shortCode
+            && incoming().shortCode.upper() == existing().shortCode.upper()
             && incoming().ownerName == existing().ownerName
             && incoming().totalPoints == existing().totalPoints
             && incoming().isPublic == existing().isPublic
@@ -566,8 +566,8 @@ service cloud.firestore {
             && incoming().teamBId == existing().teamBId
             && incoming().teamAName == existing().teamAName
             && incoming().teamBName == existing().teamBName
-            && incoming().teamAShort == existing().teamAShort
-            && incoming().teamBShort == existing().teamBShort
+            && incoming().teamAShort.upper() == existing().teamAShort.upper()
+            && incoming().teamBShort.upper() == existing().teamBShort.upper()
             && incoming().format == existing().format
             && incoming().overs == existing().overs
             && incoming().date == existing().date
@@ -576,8 +576,8 @@ service cloud.firestore {
             && incoming().series == existing().series
             && incoming().sortOrder == existing().sortOrder
             && incoming().isPublic == existing().isPublic
-            && (!('assignedScorerEmail' in existing()) || incoming().assignedScorerEmail == existing().assignedScorerEmail)
-            && (!('assignedScorerName' in existing()) || incoming().assignedScorerName == existing().assignedScorerName))
+            && (!('assignedScorerEmail' in existing()) || !(existing().assignedScorerEmail is string) || incoming().assignedScorerEmail.lower() == existing().assignedScorerEmail.lower())
+            && (!('assignedScorerName' in existing()) || !(existing().assignedScorerName is string) || incoming().assignedScorerName == existing().assignedScorerName))
         );
       allow delete: if isValidId(matchId) && isAdmin();
     }
@@ -599,8 +599,8 @@ service cloud.firestore {
             && incoming().format == existing().format
             && incoming().oversLimit == existing().oversLimit
             && incoming().isPublic == existing().isPublic
-            && (!('assignedScorerEmail' in existing()) || incoming().assignedScorerEmail == existing().assignedScorerEmail)
-            && (!('assignedScorerName' in existing()) || incoming().assignedScorerName == existing().assignedScorerName)
+            && (!('assignedScorerEmail' in existing()) || !(existing().assignedScorerEmail is string) || incoming().assignedScorerEmail.lower() == existing().assignedScorerEmail.lower())
+            && (!('assignedScorerName' in existing()) || !(existing().assignedScorerName is string) || incoming().assignedScorerName == existing().assignedScorerName)
             && (
               (incoming().inningsNumber == existing().inningsNumber
                 && incoming().runs >= existing().runs

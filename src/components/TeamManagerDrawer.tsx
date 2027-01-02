@@ -1669,6 +1669,17 @@ export function TeamManagerDrawer({
       nextCommentary
         ? [nextCommentary]
         : draftLive.commentaryLog;
+    if (
+      draftLive.status === 'innings-break' &&
+      (draftLive.inningsNumber || 1) === 1 &&
+      (draftLive.legalBalls >= draftLive.oversLimit * 6 || draftLive.wickets >= 10)
+    ) {
+      showNotice(
+        'err',
+        '1st Innings is finished. Click "Switch to 2nd Innings" above to swap teams and set the target first.'
+      );
+      return;
+    }
     const updated: LiveScore = {
       ...draftLive,
       status:
@@ -1709,6 +1720,75 @@ export function TeamManagerDrawer({
     } catch (err) {
       setDraftLive(prevLive);
       showNotice('err', err instanceof Error ? err.message : 'Could not save player names.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartSecondInnings = async () => {
+    if (!canScorer) return;
+    if ((draftLive.inningsNumber || 1) !== 1) return;
+    const prevLive = draftLive;
+    const firstSummary = `${draftLive.battingTeam} ${draftLive.runs}/${draftLive.wickets} (${formatOvers(draftLive.legalBalls)} ov)`.slice(0, 80);
+    const targetScore = draftLive.runs + 1;
+    const newBatTeam = draftLive.bowlingTeam;
+    const newBatShort = draftLive.bowlingShort;
+    const newBowlTeam = draftLive.battingTeam;
+    const newBowlShort = draftLive.battingShort;
+    const breakMsg = `Innings Break! ${firstSummary}. Target ${targetScore} for ${newBatTeam}. Select openers & bowler for 2nd innings.`.slice(
+      0,
+      240
+    );
+    const next: LiveScore = {
+      ...draftLive,
+      status: 'innings-break',
+      statusNote: `Innings Break · Target ${targetScore} for ${newBatTeam} (${draftLive.oversLimit} ov)`.slice(0, 180),
+      inningsNumber: 2,
+      target: targetScore,
+      firstInningsSummary: firstSummary,
+      battingTeam: newBatTeam,
+      battingShort: newBatShort,
+      bowlingTeam: newBowlTeam,
+      bowlingShort: newBowlShort,
+      runs: 0,
+      wickets: 0,
+      legalBalls: 0,
+      strikerName: '',
+      strikerRuns: 0,
+      strikerBalls: 0,
+      strikerFours: 0,
+      strikerSixes: 0,
+      nonStrikerName: '',
+      nonStrikerRuns: 0,
+      nonStrikerBalls: 0,
+      nonStrikerFours: 0,
+      nonStrikerSixes: 0,
+      bowlerName: '',
+      bowlerLegalBalls: 0,
+      bowlerMaidens: 0,
+      bowlerRuns: 0,
+      bowlerWickets: 0,
+      recentBalls: [],
+      lastCommentary: breakMsg,
+      commentaryLog: [breakMsg, ...draftLive.commentaryLog].slice(0, 12),
+    };
+    setDraftLive(next);
+    setBusy(true);
+    setFeedback(null);
+    try {
+      if (isAdmin) {
+        await saveLiveScore(next);
+      } else {
+        await updateLiveScoreScoring(next, true);
+      }
+      setLatestMsgManual(false);
+      showNotice(
+        'ok',
+        `Switched to 2nd Innings! Target ${targetScore} for ${newBatTeam}. Select openers & bowler below and save.`
+      );
+    } catch (err) {
+      setDraftLive(prevLive);
+      showNotice('err', err instanceof Error ? err.message : 'Could not switch to 2nd innings.');
     } finally {
       setBusy(false);
     }
@@ -3434,10 +3514,27 @@ export function TeamManagerDrawer({
               {/* Players on Crease Selector (Both Admin & Scorer) */}
               <div className="p-3.5 bg-[#F6F8F6] border border-[#DCE3DE] rounded-md space-y-3">
                 {draftLive.status === 'innings-break' && (
-                  <div className="px-3 py-2 text-xs font-medium bg-[#EEF6F2] border border-[#BDD8C9] text-[#124E36] rounded-md">
-                    Innings Break! 1st Innings: <strong>{draftLive.firstInningsSummary}</strong>. Target{' '}
-                    <strong>{draftLive.target}</strong> for <strong>{draftLive.battingTeam}</strong>. Select openers and bowler below, then click Save Player Names &amp; Message to start the 2nd innings.
-                  </div>
+                  (draftLive.inningsNumber || 1) === 1 &&
+                  (draftLive.legalBalls >= draftLive.oversLimit * 6 || draftLive.wickets >= 10) ? (
+                    <div className="px-3 py-2.5 text-xs font-medium bg-[#FEF6E6] border border-[#E7C680] text-[#7A5200] rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <span>
+                        1st Innings finished: <strong>{draftLive.battingTeam} {draftLive.runs}/{draftLive.wickets}</strong> ({formatOvers(draftLive.legalBalls)}/{draftLive.oversLimit} ov). Switch innings to swap teams and set target <strong>{draftLive.runs + 1}</strong> for <strong>{draftLive.bowlingTeam}</strong>.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy || !canScorer}
+                        onClick={() => void handleStartSecondInnings()}
+                        className="w-full sm:w-auto shrink-0 min-h-[36px] px-3.5 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-40 cursor-pointer"
+                      >
+                        Switch to 2nd Innings
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="px-3 py-2 text-xs font-medium bg-[#EEF6F2] border border-[#BDD8C9] text-[#124E36] rounded-md">
+                      Innings Break! 1st Innings: <strong>{draftLive.firstInningsSummary || `${draftLive.bowlingTeam} innings`}</strong>. Target{' '}
+                      <strong>{draftLive.target}</strong> for <strong>{draftLive.battingTeam}</strong>. Select openers and bowler below, then click Save Player Names &amp; Message to start the 2nd innings.
+                    </div>
+                  )
                 )}
                 {draftLive.status === 'completed' && (
                   <div className="px-3 py-2 text-xs font-medium bg-[#EEF6F2] border border-[#BDD8C9] text-[#124E36] rounded-md">
