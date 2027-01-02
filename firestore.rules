@@ -115,6 +115,16 @@ service cloud.firestore {
         && data.assignedScorerEmail.lower() == authEmailLower();
     }
 
+    function isUnassignedScorer(data) {
+      return !('assignedScorerEmail' in data)
+        || !(data.assignedScorerEmail is string)
+        || data.assignedScorerEmail.size() == 0;
+    }
+
+    function isAssignedOrUnassignedScorer(data) {
+      return isAssignedScorer(data) || isUnassignedScorer(data);
+    }
+
     function isShortString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -549,7 +559,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (canManageScorer()
-            && isAssignedScorer(existing())
+            && isAssignedOrUnassignedScorer(existing())
             && existing().status == 'live'
             && incoming().status == 'completed'
             && incoming().teamAId == existing().teamAId
@@ -585,7 +595,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (canManageScorer()
-            && isAssignedScorer(existing())
+            && isAssignedOrUnassignedScorer(existing())
             && incoming().format == existing().format
             && incoming().oversLimit == existing().oversLimit
             && incoming().isPublic == existing().isPublic
@@ -685,8 +695,13 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (canManageScorer()
-            && exists(/databases/$(database)/documents/liveScore/$(incoming().matchId))
-            && isAssignedScorer(get(/databases/$(database)/documents/liveScore/$(incoming().matchId)).data))
+            && (
+              (exists(/databases/$(database)/documents/liveScore/$(incoming().matchId))
+                && isAssignedOrUnassignedScorer(get(/databases/$(database)/documents/liveScore/$(incoming().matchId)).data))
+              || (exists(/databases/$(database)/documents/liveScore/current)
+                && get(/databases/$(database)/documents/liveScore/current).data.activeMatchId == incoming().matchId
+                && isAssignedOrUnassignedScorer(get(/databases/$(database)/documents/liveScore/current).data))
+            ))
         );
       allow update: if isValidId(deliveryId) && isAdmin() && isValidMatchDelivery(incoming());
       allow delete: if isValidId(deliveryId) && isAdmin();

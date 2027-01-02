@@ -1621,11 +1621,25 @@ async function collectScorerDenyDiag(docId: string, live: LiveScore): Promise<st
       chkNum('oversLimit', 1, 90);
       chkNum('target', 0, 1000);
       chkNum('inningsNumber', 1, 4);
+      chkNum('strikerRuns', 0, 500);
+      chkNum('strikerBalls', 0, 600);
+      chkNum('strikerFours', 0, 100);
+      chkNum('strikerSixes', 0, 50);
+      chkNum('nonStrikerRuns', 0, 500);
+      chkNum('nonStrikerBalls', 0, 600);
+      chkNum('nonStrikerFours', 0, 100);
+      chkNum('nonStrikerSixes', 0, 50);
+      chkNum('bowlerLegalBalls', 0, 600);
+      chkNum('bowlerMaidens', 0, 50);
+      chkNum('bowlerRuns', 0, 300);
+      chkNum('bowlerWickets', 0, 10);
       chkStr('firstInningsSummary', 0, 80);
       chkStr('strikerName', 0, 80);
       chkStr('nonStrikerName', 0, 80);
       chkStr('bowlerName', 0, 80);
       chkStr('lastCommentary', 0, 240);
+      if ('assignedScorerEmail' in merged) chkStr('assignedScorerEmail', 0, 120);
+      if ('assignedScorerName' in merged) chkStr('assignedScorerName', 0, 80);
       if (merged.isPublic !== true && merged.isPublic !== false) issues.push(`isPublic:${String(merged.isPublic)}`);
       if (!Array.isArray(merged.recentBalls) || merged.recentBalls.length > 12 || (merged.recentBalls.length > 0 && typeof merged.recentBalls[0] !== 'string')) {
         issues.push(`recentBalls:${Array.isArray(merged.recentBalls) ? merged.recentBalls.length : typeof merged.recentBalls}`);
@@ -1636,12 +1650,19 @@ async function collectScorerDenyDiag(docId: string, live: LiveScore): Promise<st
       if (Number(merged.runs) < Number(lData.runs)) issues.push(`r<prev(${String(lData.runs)}->${String(merged.runs)})`);
       if (Number(merged.wickets) < Number(lData.wickets)) issues.push(`w<prev(${String(lData.wickets)}->${String(merged.wickets)})`);
       if (Number(merged.legalBalls) < Number(lData.legalBalls)) issues.push(`b<prev(${String(lData.legalBalls)}->${String(merged.legalBalls)})`);
+      if (Number(merged.inningsNumber) !== Number(lData.inningsNumber)) issues.push(`inn:${String(lData.inningsNumber)}->${String(merged.inningsNumber)}`);
       if (merged.format !== lData.format) issues.push(`fmt!=prev`);
       if (merged.oversLimit !== lData.oversLimit) issues.push(`ov!=prev`);
       if (merged.isPublic !== lData.isPublic) issues.push(`pub!=prev`);
+      const existingOwner = typeof lData.assignedScorerEmail === 'string' ? lData.assignedScorerEmail.trim().toLowerCase() : '';
+      if (existingOwner && existingOwner !== tokenEmail.trim().toLowerCase()) {
+        issues.push(`owner:${existingOwner}!=${tokenEmail.trim().toLowerCase()}`);
+      }
+      if (merged.updatedBy !== uid) issues.push(`uidMismatch`);
     }
 
-    return `|diag:tok=${tokenEmail}(v=${tokenVerified}),staff=${userSnap?.exists() ? 'yes' : 'no'}(act=${String(uData?.active)},scr=${String(uData?.canScorer)}),live=${liveSnap?.exists() ? 'yes' : 'no'}(r:${String(lData?.runs)}->${live.runs},w:${String(lData?.wickets)}->${live.wickets},b:${String(lData?.legalBalls)}->${live.legalBalls},pub:${String(lData?.isPublic)}),issues=${issues.length ? issues.join(',') : 'none'}`;
+    const ownerInfo = lData && typeof lData.assignedScorerEmail === 'string' ? lData.assignedScorerEmail : '';
+    return `|diag:tok=${tokenEmail}(v=${tokenVerified}),staff=${userSnap?.exists() ? 'yes' : 'no'}(act=${String(uData?.active)},scr=${String(uData?.canScorer)}),live=${liveSnap?.exists() ? 'yes' : 'no'}(st:${String(lData?.status)}->${live.status},inn:${String(lData?.inningsNumber)}->${live.inningsNumber},r:${String(lData?.runs)}->${live.runs},w:${String(lData?.wickets)}->${live.wickets},b:${String(lData?.legalBalls)}->${live.legalBalls},pub:${String(lData?.isPublic)},owner:${ownerInfo || 'none'}),issues=${issues.length ? issues.join(',') : 'none'}`;
   } catch (dErr) {
     return `|diagErr:${dErr instanceof Error ? dErr.message : String(dErr)}`;
   }
@@ -1674,6 +1695,42 @@ export async function removeLiveScore(matchId = 'current'): Promise<void> {
     await deleteDoc(doc(db, 'liveScore', docId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `liveScore/${docId}`);
+  }
+}
+
+/**
+ * Admin-only helper to assign or reassign a single staff scorer (or Admin)
+ * to an already-live match (including legacy liveScore/current documents).
+ */
+export async function assignMatchScorer(
+  live: LiveScore,
+  fixture: MatchFixture | undefined,
+  scorerEmail: string,
+  scorerName: string
+): Promise<void> {
+  const uid = requireUid();
+  const docId = sanitizeId(live.id || fixture?.id || 'current');
+  const cleanEmail = clip(scorerEmail.toLowerCase(), 120);
+  const cleanName = clip(scorerName, FIELD_LIMITS.NAME_MAX);
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'liveScore', docId), {
+      assignedScorerEmail: cleanEmail,
+      assignedScorerName: cleanName,
+      updatedBy: uid,
+      updatedAt: serverTimestamp(),
+    });
+    if (fixture) {
+      batch.update(doc(db, 'matches', fixture.id), {
+        assignedScorerEmail: cleanEmail,
+        assignedScorerName: cleanName,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `assign-scorer/${docId}`);
   }
 }
 
