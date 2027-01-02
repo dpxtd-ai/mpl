@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { AboutDeveloperModal } from './components/AboutDeveloperModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Header, type AppView } from './components/Header';
@@ -70,6 +71,7 @@ function CricketApp() {
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
   const [managerTab, setManagerTab] = useState<ManagerTab>('teams');
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   useEffect(() => {
     void testConnection();
@@ -244,6 +246,7 @@ function CricketApp() {
             live={liveScore}
             players={players}
             deliveries={liveDeliveries}
+            matches={matches}
             isLiveSynced={isLiveSynced}
             onOpenSchedule={() => openManager('schedule')}
             canSchedule={canSchedule}
@@ -251,7 +254,9 @@ function CricketApp() {
         )}
       </main>
 
-      <Footer clubName={profile.name} />
+      <Footer clubName={profile.name} onOpenAbout={() => setAboutOpen(true)} />
+
+      <AboutDeveloperModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
 
       <PlayerDrawer player={activeSelectedPlayer} onClose={() => setSelectedPlayer(null)} />
 

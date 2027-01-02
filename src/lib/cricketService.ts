@@ -159,10 +159,11 @@ export function computeBowlerStats(
   deliveries: Array<
     Pick<MatchDelivery, 'inningsNumber' | 'overNumber' | 'bowlerName' | 'runsAdded' | 'isLegal' | 'wicketType'>
   >,
-  inningsNumber = 1
+  inningsNumber = 1,
+  strictInnings = false
 ): BowlerStatRow[] {
   const matching = deliveries.filter((d) => (d.inningsNumber || 1) === (inningsNumber || 1));
-  const source = matching.length > 0 ? matching : deliveries;
+  const source = strictInnings ? matching : matching.length > 0 ? matching : deliveries;
   const byBowler = new Map<string, BowlerStatRow>();
   const overAgg = new Map<string, { bowlerKey: string; legal: number; runs: number }>();
 
@@ -198,6 +199,186 @@ export function computeBowlerStats(
   }
 
   return Array.from(byBowler.values());
+}
+
+export interface BatterStatRow {
+  name: string;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  isOut: boolean;
+  dismissalText: string;
+}
+
+/**
+ * Computes exact per-batter batting figures (R, B, 4s, 6s, dismissal) from ball-by-ball deliveries.
+ * Wides and no-balls do not count as legal balls faced by the batter.
+ */
+export function computeBatterStats(
+  deliveries: Array<
+    Pick<
+      MatchDelivery,
+      | 'inningsNumber'
+      | 'outcome'
+      | 'runsAdded'
+      | 'isLegal'
+      | 'strikerName'
+      | 'nonStrikerName'
+      | 'bowlerName'
+      | 'wicketType'
+      | 'dismissedBatter'
+      | 'fielderName'
+    >
+  >,
+  inningsNumber = 1,
+  strictInnings = false
+): BatterStatRow[] {
+  const matching = deliveries.filter((d) => (d.inningsNumber || 1) === (inningsNumber || 1));
+  const source = strictInnings ? matching : matching.length > 0 ? matching : deliveries;
+  const byBatter = new Map<string, BatterStatRow>();
+
+  const ensureBatter = (rawName: string): BatterStatRow | null => {
+    const clean = rawName.trim();
+    if (!clean) return null;
+    const key = clean.toLowerCase();
+    let row = byBatter.get(key);
+    if (!row) {
+      row = { name: clean, runs: 0, balls: 0, fours: 0, sixes: 0, isOut: false, dismissalText: 'not out' };
+      byBatter.set(key, row);
+    }
+    return row;
+  };
+
+  for (const d of source) {
+    const striker = ensureBatter(d.strikerName);
+    if (d.nonStrikerName?.trim()) ensureBatter(d.nonStrikerName);
+    const upper = (d.outcome || '').toUpperCase();
+    const isExtra = upper.startsWith('WD') || upper.startsWith('NB');
+
+    if (striker && !isExtra) {
+      striker.balls += 1;
+      if (d.wicketType === 'none') {
+        const r = Math.max(0, Number(d.runsAdded) || 0);
+        striker.runs += r;
+        if (r === 4) striker.fours += 1;
+        if (r === 6) striker.sixes += 1;
+      }
+    }
+
+    if (d.wicketType !== 'none' && d.dismissedBatter?.trim()) {
+      const outRow = ensureBatter(d.dismissedBatter);
+      if (outRow) {
+        outRow.isOut = true;
+        const bw = d.bowlerName?.trim() || 'Bowler';
+        const fl = d.fielderName?.trim() || '';
+        if (d.wicketType === 'caught') {
+          outRow.dismissalText = fl ? `c ${fl} b ${bw}` : `c & b ${bw}`;
+        } else if (d.wicketType === 'bowled') {
+          outRow.dismissalText = `b ${bw}`;
+        } else if (d.wicketType === 'stumped') {
+          outRow.dismissalText = fl ? `st ${fl} b ${bw}` : `st b ${bw}`;
+        } else if (d.wicketType === 'lbw') {
+          outRow.dismissalText = `lbw b ${bw}`;
+        } else {
+          outRow.dismissalText = fl ? `run out (${fl})` : 'run out';
+        }
+      }
+    }
+  }
+
+  return Array.from(byBatter.values());
+}
+
+/**
+ * Picks Man of the Match strictly from real ball-by-ball contributions across both innings.
+ */
+export function computeManOfTheMatch(
+  deliveries: Array<
+    Pick<
+      MatchDelivery,
+      | 'outcome'
+      | 'runsAdded'
+      | 'isLegal'
+      | 'strikerName'
+      | 'bowlerName'
+      | 'wicketType'
+      | 'fielderName'
+    >
+  >
+): string {
+  const scores = new Map<
+    string,
+    { name: string; points: number; runs: number; wickets: number; bowlerRuns: number; bowlerBalls: number }
+  >();
+
+  const ensure = (rawName: string) => {
+    const clean = rawName.trim();
+    const key = clean.toLowerCase();
+    if (!key || key === 'striker' || key === 'non-striker' || key === 'bowler') return null;
+    let entry = scores.get(key);
+    if (!entry) {
+      entry = { name: clean, points: 0, runs: 0, wickets: 0, bowlerRuns: 0, bowlerBalls: 0 };
+      scores.set(key, entry);
+    }
+    return entry;
+  };
+
+  for (const d of deliveries) {
+    const upper = (d.outcome || '').toUpperCase();
+    const isExtra = upper.startsWith('WD') || upper.startsWith('NB');
+    if (!isExtra && d.wicketType === 'none') {
+      const s = ensure(d.strikerName);
+      if (s) {
+        const r = Math.max(0, Number(d.runsAdded) || 0);
+        s.runs += r;
+        s.points += r + (r === 4 ? 1 : 0) + (r === 6 ? 2 : 0);
+      }
+    }
+    const b = ensure(d.bowlerName);
+    if (b) {
+      if (d.wicketType !== 'run-out') {
+        b.bowlerRuns += Math.max(0, Number(d.runsAdded) || 0);
+      }
+      if (d.isLegal) b.bowlerBalls += 1;
+      if (d.wicketType !== 'none' && d.wicketType !== 'run-out') {
+        b.wickets += 1;
+        b.points += 25;
+      }
+    }
+    if (d.wicketType === 'caught' && d.fielderName?.trim()) {
+      const f = ensure(d.fielderName);
+      if (f) f.points += 10;
+    } else if (d.wicketType === 'stumped' && d.fielderName?.trim()) {
+      const f = ensure(d.fielderName);
+      if (f) f.points += 10;
+    } else if (d.wicketType === 'run-out' && d.fielderName?.trim()) {
+      const f = ensure(d.fielderName);
+      if (f) f.points += 12;
+    }
+  }
+
+  // Economy bonus for bowlers who bowled at least 1 over
+  for (const entry of scores.values()) {
+    if (entry.bowlerBalls >= 6) {
+      const econ = (entry.bowlerRuns / entry.bowlerBalls) * 6;
+      if (econ <= 4) entry.points += 15;
+      else if (econ <= 6) entry.points += 8;
+      else if (econ <= 8) entry.points += 3;
+    }
+  }
+
+  let best: { name: string; points: number; runs: number; wickets: number } | null = null;
+  for (const entry of scores.values()) {
+    if (
+      !best ||
+      entry.points > best.points ||
+      (entry.points === best.points && entry.runs + entry.wickets * 20 > best.runs + best.wickets * 20)
+    ) {
+      best = entry;
+    }
+  }
+  return best?.name ?? '';
 }
 
 export function sanitizeId(raw: string): string {
@@ -621,12 +802,12 @@ export function subscribeLiveScore(
         target: Number(raw.target ?? 0),
         inningsNumber: Number(raw.inningsNumber ?? 1),
         firstInningsSummary: String(raw.firstInningsSummary ?? ''),
-        strikerName: String(raw.strikerName ?? 'Striker'),
+        strikerName: String(raw.strikerName ?? ''),
         strikerRuns: Number(raw.strikerRuns ?? 0),
         strikerBalls: Number(raw.strikerBalls ?? 0),
         strikerFours: Number(raw.strikerFours ?? 0),
         strikerSixes: Number(raw.strikerSixes ?? 0),
-        nonStrikerName: String(raw.nonStrikerName ?? 'Non-Striker'),
+        nonStrikerName: String(raw.nonStrikerName ?? ''),
         nonStrikerRuns: Number(raw.nonStrikerRuns ?? 0),
         nonStrikerBalls: Number(raw.nonStrikerBalls ?? 0),
         nonStrikerFours: Number(raw.nonStrikerFours ?? 0),
@@ -958,12 +1139,12 @@ function buildLiveScorePayload(live: Omit<LiveScore, 'id'>, uid: string) {
     target: clamp(Math.round(live.target), 0, 1000),
     inningsNumber: clamp(Math.round(live.inningsNumber), 1, 4),
     firstInningsSummary: clip(live.firstInningsSummary, FIELD_LIMITS.NAME_MAX),
-    strikerName: clip(live.strikerName || 'Striker', FIELD_LIMITS.NAME_MAX),
+    strikerName: clip(live.strikerName ?? '', FIELD_LIMITS.NAME_MAX),
     strikerRuns: clamp(Math.round(live.strikerRuns), 0, 500),
     strikerBalls: clamp(Math.round(live.strikerBalls), 0, 600),
     strikerFours: clamp(Math.round(live.strikerFours), 0, 100),
     strikerSixes: clamp(Math.round(live.strikerSixes), 0, 50),
-    nonStrikerName: clip(live.nonStrikerName || 'Non-Striker', FIELD_LIMITS.NAME_MAX),
+    nonStrikerName: clip(live.nonStrikerName ?? '', FIELD_LIMITS.NAME_MAX),
     nonStrikerRuns: clamp(Math.round(live.nonStrikerRuns), 0, 500),
     nonStrikerBalls: clamp(Math.round(live.nonStrikerBalls), 0, 600),
     nonStrikerFours: clamp(Math.round(live.nonStrikerFours), 0, 100),
@@ -1214,19 +1395,30 @@ function isNotFoundError(err: unknown): boolean {
   );
 }
 
-function buildScorerUpdatePayload(live: LiveScore, uid: string) {
+function buildScorerUpdatePayload(live: LiveScore, uid: string, includeInningsTransition = false) {
   return {
     status: live.status,
     statusNote: clip(live.statusNote, 180),
+    ...(includeInningsTransition
+      ? {
+          inningsNumber: clamp(Math.round(live.inningsNumber), 1, 4),
+          target: clamp(Math.round(live.target), 0, 1000),
+          firstInningsSummary: clip(live.firstInningsSummary, FIELD_LIMITS.NAME_MAX),
+          battingTeam: clip(live.battingTeam || 'TBD', 50),
+          battingShort: clip((live.battingShort || 'TBD').toUpperCase(), FIELD_LIMITS.SHORT_MAX),
+          bowlingTeam: clip(live.bowlingTeam || 'TBD', 50),
+          bowlingShort: clip((live.bowlingShort || 'TBD').toUpperCase(), FIELD_LIMITS.SHORT_MAX),
+        }
+      : {}),
     runs: clamp(Math.round(live.runs), 0, 1000),
     wickets: clamp(Math.round(live.wickets), 0, 10),
     legalBalls: clamp(Math.round(live.legalBalls), 0, 3000),
-    strikerName: clip(live.strikerName || 'Striker', FIELD_LIMITS.NAME_MAX),
+    strikerName: clip(live.strikerName ?? '', FIELD_LIMITS.NAME_MAX),
     strikerRuns: clamp(Math.round(live.strikerRuns), 0, 500),
     strikerBalls: clamp(Math.round(live.strikerBalls), 0, 600),
     strikerFours: clamp(Math.round(live.strikerFours), 0, 100),
     strikerSixes: clamp(Math.round(live.strikerSixes), 0, 50),
-    nonStrikerName: clip(live.nonStrikerName || 'Non-Striker', FIELD_LIMITS.NAME_MAX),
+    nonStrikerName: clip(live.nonStrikerName ?? '', FIELD_LIMITS.NAME_MAX),
     nonStrikerRuns: clamp(Math.round(live.nonStrikerRuns), 0, 500),
     nonStrikerBalls: clamp(Math.round(live.nonStrikerBalls), 0, 600),
     nonStrikerFours: clamp(Math.round(live.nonStrikerFours), 0, 100),
@@ -1324,8 +1516,8 @@ async function collectScorerDenyDiag(docId: string, live: LiveScore): Promise<st
       chkNum('target', 0, 1000);
       chkNum('inningsNumber', 1, 4);
       chkStr('firstInningsSummary', 0, 80);
-      chkStr('strikerName', 1, 80);
-      chkStr('nonStrikerName', 1, 80);
+      chkStr('strikerName', 0, 80);
+      chkStr('nonStrikerName', 0, 80);
       chkStr('bowlerName', 0, 80);
       chkStr('lastCommentary', 0, 240);
       if (merged.isPublic !== true && merged.isPublic !== false) issues.push(`isPublic:${String(merged.isPublic)}`);
@@ -1382,7 +1574,8 @@ export async function removeLiveScore(matchId = 'current'): Promise<void> {
 export async function recordDeliveryAndScore(
   live: LiveScore,
   delivery: Omit<MatchDelivery, 'id' | 'isPublic'>,
-  isAdminMode: boolean
+  isAdminMode: boolean,
+  includeInningsTransition = false
 ): Promise<void> {
   const uid = requireUid();
   const docId = sanitizeId(live.id || 'current');
@@ -1423,7 +1616,7 @@ export async function recordDeliveryAndScore(
     if (useSetForLive) {
       batch.set(liveRef, buildLiveScorePayload(live, uid));
     } else {
-      batch.update(liveRef, buildScorerUpdatePayload(live, uid));
+      batch.update(liveRef, buildScorerUpdatePayload(live, uid, includeInningsTransition));
     }
     await batch.commit();
   };
@@ -1523,7 +1716,7 @@ export async function completeMatchAndSyncStats(
   deliveries: MatchDelivery[],
   leagueName: string,
   monthYear: string
-): Promise<number> {
+): Promise<{ syncedCount: number; playerOfMatch: string; resultSummary: string }> {
   const uid = requireUid();
   try {
     const finalScore = `${live.runs}/${live.wickets} (${formatOvers(live.legalBalls)} ov)`;
@@ -1569,7 +1762,9 @@ export async function completeMatchAndSyncStats(
         }
       }
       if (b) {
-        b.bowlerRuns += d.runsAdded;
+        if (d.wicketType !== 'run-out') {
+          b.bowlerRuns += d.runsAdded;
+        }
         if (d.isLegal) b.bowlerLegal += 1;
         if (d.wicketType !== 'none' && d.wicketType !== 'run-out') {
           b.wickets += 1;
@@ -1674,6 +1869,29 @@ export async function completeMatchAndSyncStats(
     const mergedAll = players.map((p) => updatedPlayers.find((u) => u.id === p.id) ?? p);
     const ranks = computePlayerRankings(mergedAll);
 
+    const motm = computeManOfTheMatch(deliveries) || fixture.playerOfMatch || '';
+    const baseResult = (live.statusNote || 'Match Completed').replace(/\s*·\s*Man of the Match:.*$/i, '').trim();
+    const resultSummary = clip(
+      motm ? `${baseResult} · Man of the Match: ${motm}` : baseResult,
+      FIELD_LIMITS.RESULT_MAX
+    );
+    const completedStatusNote = clip(
+      motm ? `${baseResult} · Man of the Match: ${motm}` : baseResult,
+      180
+    );
+
+    const cleanFirstSummary = (live.firstInningsSummary || '').replace(/^[^0-9]*\s+(?=\d)/, '').trim();
+    const finalScoreClipped = clip(finalScore, 30);
+    const firstSummaryClipped = clip(cleanFirstSummary || live.firstInningsSummary || '', 30);
+    const resolvedTeamAScore =
+      live.battingShort === fixture.teamAShort
+        ? finalScoreClipped
+        : clip(fixture.teamAScore || firstSummaryClipped, 30);
+    const resolvedTeamBScore =
+      live.battingShort === fixture.teamBShort
+        ? finalScoreClipped
+        : clip(fixture.teamBScore || firstSummaryClipped, 30);
+
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     ops.push((batch) => {
       batch.set(
@@ -1682,17 +1900,21 @@ export async function completeMatchAndSyncStats(
           {
             ...fixture,
             status: 'completed',
-            teamAScore,
-            teamBScore,
+            teamAScore: resolvedTeamAScore,
+            teamBScore: resolvedTeamBScore,
             tossSummary: live.tossSummary || fixture.tossSummary,
-            resultSummary: live.statusNote || 'Match Completed',
+            resultSummary,
+            playerOfMatch: motm,
           },
           uid
         )
       );
       batch.set(
         doc(db, 'liveScore', 'current'),
-        buildLiveScorePayload({ ...live, status: 'completed' }, uid)
+        buildLiveScorePayload(
+          { ...live, status: 'completed', statusNote: completedStatusNote },
+          uid
+        )
       );
     });
 
@@ -1711,9 +1933,192 @@ export async function completeMatchAndSyncStats(
       for (const op of ops.slice(i, i + CHUNK)) op(batch);
       await batch.commit();
     }
-    return updatedPlayers.length;
+    return { syncedCount: updatedPlayers.length, playerOfMatch: motm, resultSummary };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `match-complete/${fixture.id}`);
+  }
+}
+
+export interface RollbackResult {
+  nextLive: LiveScore;
+  removedDelivery: MatchDelivery;
+  revertedInnings: boolean;
+  reopenedMatch: boolean;
+}
+
+/**
+ * Admin-only rollback of the most recent delivery.
+ * Deletes the last matchDeliveries record, rebuilds liveScore (even reverting
+ * an innings 2 break back to innings 1), and reopens a completed fixture if needed.
+ */
+export async function rollbackLastDelivery(
+  currentLive: LiveScore,
+  allDeliveries: MatchDelivery[],
+  fixture?: MatchFixture
+): Promise<RollbackResult> {
+  const uid = requireUid();
+  if (allDeliveries.length === 0) {
+    throw new Error('No recorded deliveries available to rollback.');
+  }
+  const sorted = [...allDeliveries].sort((a, b) => a.seq - b.seq);
+  const removedDelivery = sorted[sorted.length - 1];
+  const remaining = sorted.slice(0, -1);
+
+  const curInnings = currentLive.inningsNumber || 1;
+  const revertedInnings = curInnings === 2 && (removedDelivery.inningsNumber || 1) === 1;
+  const targetInnings = revertedInnings ? 1 : curInnings;
+
+  const innDeliveries = remaining.filter((d) => (d.inningsNumber || 1) === targetInnings);
+  const runs = innDeliveries.reduce((sum, d) => sum + Math.max(0, Number(d.runsAdded) || 0), 0);
+  const wickets = Math.min(10, innDeliveries.filter((d) => d.wicketType !== 'none').length);
+  const legalBalls = innDeliveries.filter((d) => d.isLegal).length;
+
+  const battingTeam = revertedInnings ? currentLive.bowlingTeam : currentLive.battingTeam;
+  const battingShort = revertedInnings ? currentLive.bowlingShort : currentLive.battingShort;
+  const bowlingTeam = revertedInnings ? currentLive.battingTeam : currentLive.bowlingTeam;
+  const bowlingShort = revertedInnings ? currentLive.battingShort : currentLive.bowlingShort;
+  const target = revertedInnings ? 0 : currentLive.target;
+  const firstInningsSummary = revertedInnings ? '' : currentLive.firstInningsSummary;
+
+  const batterMap = new Map<string, BatterStatRow>();
+  for (const row of computeBatterStats(innDeliveries, targetInnings, true)) {
+    batterMap.set(row.name.trim().toLowerCase(), row);
+  }
+  const statsForBatter = (name: string) =>
+    batterMap.get(name.trim().toLowerCase()) ?? { runs: 0, balls: 0, fours: 0, sixes: 0 };
+
+  let strikerName = '';
+  let nonStrikerName = '';
+  let bowlerName = '';
+  let bowlerLegalBalls = 0;
+  let bowlerMaidens = 0;
+  let bowlerRuns = 0;
+  let bowlerWickets = 0;
+
+  if (innDeliveries.length > 0) {
+    const prevLast = innDeliveries[innDeliveries.length - 1];
+    strikerName = prevLast.strikerName.trim();
+    nonStrikerName = prevLast.nonStrikerName.trim();
+
+    if (prevLast.wicketType !== 'none' && prevLast.dismissedBatter?.trim()) {
+      const outKey = prevLast.dismissedBatter.trim().toLowerCase();
+      if (strikerName.toLowerCase() === outKey) strikerName = '';
+      else if (nonStrikerName.toLowerCase() === outKey) nonStrikerName = '';
+    }
+
+    const runsForSwap = prevLast.isLegal
+      ? Math.max(0, Number(prevLast.runsAdded) || 0)
+      : Math.max(0, (Number(prevLast.runsAdded) || 0) - 1);
+    const shouldSwapForRuns = prevLast.wicketType === 'none' && runsForSwap % 2 === 1;
+    const shouldSwapForOver = prevLast.isLegal && legalBalls > 0 && legalBalls % 6 === 0;
+    if (shouldSwapForRuns !== shouldSwapForOver) {
+      const tmp = strikerName;
+      strikerName = nonStrikerName;
+      nonStrikerName = tmp;
+    }
+
+    const waitingForNewOver =
+      legalBalls >= 6 && legalBalls % 6 === 0 && legalBalls < currentLive.oversLimit * 6;
+    if (!waitingForNewOver) {
+      bowlerName = prevLast.bowlerName.trim();
+      const bwRow = computeBowlerStats(innDeliveries, targetInnings).find(
+        (r) => r.name.trim().toLowerCase() === bowlerName.toLowerCase()
+      );
+      if (bwRow) {
+        bowlerLegalBalls = bwRow.legalBalls;
+        bowlerMaidens = bwRow.maidens;
+        bowlerRuns = bwRow.runs;
+        bowlerWickets = bwRow.wickets;
+      }
+    }
+  } else {
+    strikerName = removedDelivery.strikerName.trim();
+    nonStrikerName = removedDelivery.nonStrikerName.trim();
+    bowlerName = removedDelivery.bowlerName.trim();
+  }
+
+  const sStats = statsForBatter(strikerName);
+  const nsStats = statsForBatter(nonStrikerName);
+
+  const recentBalls = innDeliveries
+    .slice(-FIELD_LIMITS.RECENT_BALLS_MAX)
+    .map((d) => d.outcome);
+  const commentaryLog = innDeliveries
+    .slice(-FIELD_LIMITS.COMMENTARY_LOG_MAX)
+    .reverse()
+    .map((d) => d.commentary);
+  const lastCommentary =
+    innDeliveries.length > 0
+      ? innDeliveries[innDeliveries.length - 1].commentary
+      : `Rolled back ${removedDelivery.overLabel} (${removedDelivery.outcome}). Ready to re-score.`;
+
+  let statusNote = `${battingTeam} ${runs}/${wickets} (${formatOvers(legalBalls)}/${currentLive.oversLimit} ov)`;
+  if (target > 0) {
+    const needed = Math.max(0, target - runs);
+    const left = Math.max(0, currentLive.oversLimit * 6 - legalBalls);
+    statusNote = `${battingTeam} need ${needed} runs in ${left} balls`;
+  } else if (legalBalls >= 6 && legalBalls % 6 === 0 && legalBalls < currentLive.oversLimit * 6) {
+    statusNote = `Over ${Math.floor(legalBalls / 6)} completed — select next bowler · ${battingTeam} ${runs}/${wickets}`;
+  }
+
+  const nextLive: LiveScore = {
+    ...currentLive,
+    status: 'live',
+    statusNote: clip(statusNote, 180),
+    battingTeam,
+    battingShort,
+    bowlingTeam,
+    bowlingShort,
+    inningsNumber: targetInnings,
+    target,
+    firstInningsSummary,
+    runs,
+    wickets,
+    legalBalls,
+    strikerName,
+    strikerRuns: sStats.runs,
+    strikerBalls: sStats.balls,
+    strikerFours: sStats.fours,
+    strikerSixes: sStats.sixes,
+    nonStrikerName,
+    nonStrikerRuns: nsStats.runs,
+    nonStrikerBalls: nsStats.balls,
+    nonStrikerFours: nsStats.fours,
+    nonStrikerSixes: nsStats.sixes,
+    bowlerName,
+    bowlerLegalBalls,
+    bowlerMaidens,
+    bowlerRuns,
+    bowlerWickets,
+    recentBalls,
+    lastCommentary: clip(lastCommentary, FIELD_LIMITS.COMMENTARY_MAX),
+    commentaryLog,
+  };
+
+  const reopenedMatch = Boolean(fixture && fixture.status === 'completed');
+
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'matchDeliveries', removedDelivery.id));
+    batch.set(doc(db, 'liveScore', sanitizeId(currentLive.id || 'current')), buildLiveScorePayload(nextLive, uid));
+    if (fixture && reopenedMatch) {
+      batch.set(
+        doc(db, 'matches', fixture.id),
+        buildMatchPayload(
+          {
+            ...fixture,
+            status: 'live',
+            resultSummary: '',
+            playerOfMatch: '',
+          },
+          uid
+        )
+      );
+    }
+    await batch.commit();
+    return { nextLive, removedDelivery, revertedInnings, reopenedMatch };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `match-rollback/${removedDelivery.id}`);
   }
 }
 

@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   Radio,
+  RotateCcw,
   Trash2,
   Trophy,
   Upload,
@@ -17,6 +18,7 @@ import {
   assignPlayerToTeam,
   completeMatchAndSyncStats,
   compressPlayerPhoto,
+  computeBatterStats,
   computeBowlerStats,
   formatOvers,
   groupOutcomesByOver,
@@ -27,6 +29,7 @@ import {
   removeMatchFixture,
   removePlayer,
   removeTeam,
+  rollbackLastDelivery,
   sanitizeId,
   saveLiveScore,
   saveMatchFixture,
@@ -94,6 +97,7 @@ function PlayerSelectOrInput({
   disabled,
   className,
   disabledOptionName,
+  disabledOptionNames,
   disabledReason,
 }: {
   value: string;
@@ -103,12 +107,23 @@ function PlayerSelectOrInput({
   disabled?: boolean;
   className: string;
   disabledOptionName?: string;
+  disabledOptionNames?: string[];
   disabledReason?: string;
 }) {
   const [customMode, setCustomMode] = useState(false);
   const valueMatchesOption =
     !value || options.some((p) => p.name.trim().toLowerCase() === value.trim().toLowerCase());
-  const disabledLower = (disabledOptionName ?? '').trim().toLowerCase();
+  const disabledSet = new Set<string>();
+  if (disabledOptionName?.trim()) disabledSet.add(disabledOptionName.trim().toLowerCase());
+  if (disabledOptionNames) {
+    for (const nm of disabledOptionNames) {
+      if (nm.trim()) disabledSet.add(nm.trim().toLowerCase());
+    }
+  }
+  const isNameDisabled = (name: string) => {
+    const key = name.trim().toLowerCase();
+    return Boolean(key && disabledSet.has(key) && key !== value.trim().toLowerCase());
+  };
 
   if (customMode) {
     return (
@@ -148,20 +163,13 @@ function PlayerSelectOrInput({
     >
       <option value="">{placeholder}</option>
       {!valueMatchesOption && (
-        <option
-          value={value}
-          disabled={Boolean(disabledLower && value.trim().toLowerCase() === disabledLower)}
-        >
+        <option value={value} disabled={isNameDisabled(value)}>
           {value}
-          {disabledLower && value.trim().toLowerCase() === disabledLower && disabledReason
-            ? ` (${disabledReason})`
-            : ''}
+          {isNameDisabled(value) && disabledReason ? ` (${disabledReason})` : ''}
         </option>
       )}
       {options.map((p) => {
-        const isDisabledOpt = Boolean(
-          disabledLower && p.name.trim().toLowerCase() === disabledLower
-        );
+        const isDisabledOpt = isNameDisabled(p.name);
         return (
           <option key={p.id} value={p.name} disabled={isDisabledOpt}>
             {p.name}
@@ -232,6 +240,7 @@ export function TeamManagerDrawer({
   const [draftLive, setDraftLive] = useState<LiveScore>(live);
   const [latestMsgManual, setLatestMsgManual] = useState(false);
   const [confirmResetLive, setConfirmResetLive] = useState(false);
+  const [confirmRollback, setConfirmRollback] = useState(false);
 
   // Addition-by-run / extra runs state
   const [extraKind, setExtraKind] = useState<'run' | 'Wd' | 'Nb'>('run');
@@ -913,17 +922,35 @@ export function TeamManagerDrawer({
   const getPrevOverBowler = (state: LiveScore): string => {
     if (state.legalBalls < 6) return '';
     const completedOverNum = Math.floor(state.legalBalls / 6);
+    const curInn = state.inningsNumber || 1;
     const prevBalls = deliveries
-      .filter((d) => d.overNumber === completedOverNum && d.bowlerName.trim())
+      .filter(
+        (d) =>
+          (d.inningsNumber || 1) === curInn &&
+          d.overNumber === completedOverNum &&
+          d.bowlerName.trim()
+      )
       .sort((a, b) => b.seq - a.seq);
     return prevBalls[0]?.bowlerName.trim() ?? '';
   };
 
   const isWaitingForNewOverBowler = (state: LiveScore): boolean =>
     state.status !== 'completed' &&
+    state.status !== 'innings-break' &&
     state.legalBalls >= 6 &&
     state.legalBalls % 6 === 0 &&
     state.legalBalls < state.oversLimit * 6;
+
+  const isWaitingForNewBatter = (state: LiveScore): boolean =>
+    state.status !== 'completed' &&
+    (!state.strikerName.trim() || !state.nonStrikerName.trim());
+
+  const getOutBatterNames = (state: LiveScore): string[] => {
+    const curInn = state.inningsNumber || 1;
+    return computeBatterStats(deliveries, curInn, true)
+      .filter((b) => b.isOut)
+      .map((b) => b.name);
+  };
 
   const commitDelivery = async (params: {
     outcome: string;
@@ -939,6 +966,22 @@ export function TeamManagerDrawer({
     batRunsOverride?: number;
   }) => {
     if (!canScorer) return;
+    if (draftLive.status === 'completed') {
+      showNotice(
+        'err',
+        isAdmin
+          ? 'This match is already completed. Use "Rollback Last Ball" if it was closed by mistake.'
+          : 'This match is already completed.'
+      );
+      return;
+    }
+    if (!draftLive.strikerName.trim() || !draftLive.nonStrikerName.trim()) {
+      showNotice(
+        'err',
+        'Please select both Striker and Non-Striker names and save before recording the next ball.'
+      );
+      return;
+    }
     const chosenBowler = (params.bowlerOverride ?? draftLive.bowlerName).trim();
     const prevOverBowler = getPrevOverBowler(draftLive);
     const newOverPending = isWaitingForNewOverBowler(draftLive);
@@ -967,9 +1010,10 @@ export function TeamManagerDrawer({
     setBusy(true);
     setFeedback(null);
     try {
+      const curInnings = draftLive.inningsNumber || 1;
       const next: LiveScore = { ...draftLive, status: 'live' };
-      const preStriker = next.strikerName || 'Striker';
-      const preNonStriker = next.nonStrikerName || 'Non-Striker';
+      const preStriker = next.strikerName.trim();
+      const preNonStriker = next.nonStrikerName.trim();
       const preBowler = chosenBowler;
       next.bowlerName = preBowler;
 
@@ -1005,51 +1049,58 @@ export function TeamManagerDrawer({
         if (batRuns === 6 && params.isLegal) next.strikerSixes += 1;
       }
 
-      if (next.target > 0) {
-        const needed = next.target - next.runs;
-        const left = Math.max(0, next.oversLimit * 6 - next.legalBalls);
-        if (needed <= 0) {
-          next.status = 'completed';
-          next.statusNote = `${next.battingTeam} won by ${Math.max(0, 10 - next.wickets)} wickets`;
-        } else if (next.wickets >= 10 || left === 0) {
-          next.status = 'completed';
-          next.statusNote = `${next.bowlingTeam} won by ${Math.max(0, needed - 1)} runs`;
-        } else {
-          next.statusNote = `${next.battingTeam} need ${needed} runs in ${left} balls`;
-        }
-      } else {
-        next.statusNote = `${next.battingTeam} ${next.runs}/${next.wickets} (${formatOvers(next.legalBalls)}/${next.oversLimit} ov)`;
-      }
-
       const overLabel = formatOvers(next.legalBalls);
-      const overNumber = Math.max(1, Math.floor(Math.max(0, next.legalBalls - (params.isLegal ? 1 : 0)) / 6) + 1);
-      const ballInOver = params.isLegal ? ((next.legalBalls - 1) % 6) + 1 : (next.legalBalls % 6);
+      const overNumber = Math.max(
+        1,
+        Math.floor(Math.max(0, next.legalBalls - (params.isLegal ? 1 : 0)) / 6) + 1
+      );
+      const ballInOver = params.isLegal ? ((next.legalBalls - 1) % 6) + 1 : next.legalBalls % 6;
       const seq = deliveries.length > 0 ? Math.max(...deliveries.map((d) => d.seq)) + 1 : 1;
 
-      if (deliveries.length > 0) {
-        const updatedBowlerRows = computeBowlerStats(
-          [
-            ...deliveries,
-            {
-              inningsNumber: next.inningsNumber || 1,
-              overNumber,
-              bowlerName: preBowler,
-              runsAdded,
-              isLegal: params.isLegal,
-              wicketType: params.wicketTypeValue,
-            },
-          ],
-          next.inningsNumber || 1
-        );
-        const own = updatedBowlerRows.find(
-          (r) => r.name.trim().toLowerCase() === preBowler.toLowerCase()
-        );
-        if (own) {
-          next.bowlerLegalBalls = own.legalBalls;
-          next.bowlerMaidens = own.maidens;
-          next.bowlerRuns = own.runs;
-          next.bowlerWickets = own.wickets;
-        }
+      const newDeliveryRecord: Omit<MatchDelivery, 'id' | 'isPublic'> = {
+        matchId: next.activeMatchId || '',
+        inningsNumber: curInnings,
+        overNumber,
+        ballInOver,
+        overLabel,
+        outcome: params.outcome,
+        runsAdded,
+        isLegal: params.isLegal,
+        strikerName: preStriker,
+        nonStrikerName: preNonStriker,
+        bowlerName: preBowler,
+        wicketType: params.wicketTypeValue,
+        dismissedBatter,
+        fielderName: params.fielderName?.trim() || '',
+        commentary: '',
+        seq,
+        timestampIso: new Date().toISOString(),
+      };
+
+      const curInnDeliveries = deliveries.filter((d) => (d.inningsNumber || 1) === curInnings);
+      const updatedBowlerRows = computeBowlerStats(
+        [
+          ...curInnDeliveries,
+          {
+            inningsNumber: curInnings,
+            overNumber,
+            bowlerName: preBowler,
+            runsAdded,
+            isLegal: params.isLegal,
+            wicketType: params.wicketTypeValue,
+          },
+        ],
+        curInnings,
+        true
+      );
+      const own = updatedBowlerRows.find(
+        (r) => r.name.trim().toLowerCase() === preBowler.toLowerCase()
+      );
+      if (own) {
+        next.bowlerLegalBalls = own.legalBalls;
+        next.bowlerMaidens = own.maidens;
+        next.bowlerRuns = own.runs;
+        next.bowlerWickets = own.wickets;
       }
 
       const textNote =
@@ -1066,14 +1117,47 @@ export function TeamManagerDrawer({
                   ? 'no run.'
                   : `${runsAdded} run${runsAdded === 1 ? '' : 's'}.`
         }`;
+      newDeliveryRecord.commentary = textNote;
 
       next.recentBalls = [...next.recentBalls, params.outcome].slice(-12);
       next.lastCommentary = textNote;
       next.commentaryLog = [textNote, ...next.commentaryLog].slice(0, 12);
 
-      // Replace dismissed batter with next batter if provided
-      if (params.isWicket && params.nextBatterName?.trim()) {
-        const nextName = params.nextBatterName.trim();
+      // Check innings/match end conditions
+      const inningsOversDone = next.legalBalls >= next.oversLimit * 6;
+      const inningsAllOut = next.wickets >= 10;
+      const isFirstInningsComplete =
+        curInnings === 1 && next.target === 0 && (inningsOversDone || inningsAllOut);
+
+      let isMatchCompleted = false;
+      if (next.target > 0) {
+        const needed = next.target - next.runs;
+        const left = Math.max(0, next.oversLimit * 6 - next.legalBalls);
+        if (needed <= 0) {
+          isMatchCompleted = true;
+          next.status = 'completed';
+          const wktsLeft = Math.max(0, 10 - next.wickets);
+          next.statusNote = `${next.battingTeam} won by ${wktsLeft} wicket${wktsLeft === 1 ? '' : 's'}`;
+        } else if (inningsAllOut || left === 0) {
+          isMatchCompleted = true;
+          next.status = 'completed';
+          if (next.runs === next.target - 1) {
+            next.statusNote = 'Match Tied!';
+          } else {
+            const margin = Math.max(0, needed - 1);
+            next.statusNote = `${next.bowlingTeam} won by ${margin} run${margin === 1 ? '' : 's'}`;
+          }
+        } else {
+          next.statusNote = `${next.battingTeam} need ${needed} runs in ${left} balls`;
+        }
+      } else {
+        next.statusNote = `${next.battingTeam} ${next.runs}/${next.wickets} (${overLabel}/${next.oversLimit} ov)`;
+      }
+
+      // Handle wicket batter replacement or clearing (forces selection before continuing)
+      let waitingForNextBatter = false;
+      if (params.isWicket && !isFirstInningsComplete && !isMatchCompleted) {
+        const nextName = params.nextBatterName?.trim() || '';
         if (params.dismissedSide === 'nonStriker') {
           next.nonStrikerName = nextName;
           next.nonStrikerRuns = 0;
@@ -1087,13 +1171,14 @@ export function TeamManagerDrawer({
           next.strikerFours = 0;
           next.strikerSixes = 0;
         }
+        waitingForNextBatter = !nextName;
       }
 
-      // Auto-swap strike on odd runs / end of over
+      // Auto-swap strike: odd runs swap; dot/even on last legal ball of over swaps; odd on last legal ball keeps same striker
       const runsForSwap = params.isLegal ? runsAdded : Math.max(0, runsAdded - 1);
       const shouldSwapForRuns = !params.isWicket && runsForSwap % 2 === 1;
       const shouldSwapForOver = params.isLegal && next.legalBalls % 6 === 0;
-      if (shouldSwapForRuns !== shouldSwapForOver) {
+      if (!isFirstInningsComplete && !isMatchCompleted && shouldSwapForRuns !== shouldSwapForOver) {
         const tmp = {
           n: next.strikerName,
           r: next.strikerRuns,
@@ -1114,8 +1199,9 @@ export function TeamManagerDrawer({
       }
 
       const overCompleted =
+        !isFirstInningsComplete &&
+        !isMatchCompleted &&
         shouldSwapForOver &&
-        next.status !== 'completed' &&
         next.legalBalls < next.oversLimit * 6;
       if (overCompleted) {
         next.bowlerName = '';
@@ -1125,43 +1211,140 @@ export function TeamManagerDrawer({
         );
       }
 
+      // Auto transition 1st innings -> Innings Break & 2nd innings team swap
+      let liveToPersist: LiveScore = next;
+      if (isFirstInningsComplete) {
+        const firstSummary = `${next.battingTeam} ${next.runs}/${next.wickets} (${overLabel} ov)`.slice(0, 80);
+        const targetScore = next.runs + 1;
+        const newBatTeam = next.bowlingTeam;
+        const newBatShort = next.bowlingShort;
+        const newBowlTeam = next.battingTeam;
+        const newBowlShort = next.battingShort;
+        const breakMsg = `Innings Break! ${firstSummary}. Target ${targetScore} for ${newBatTeam}. Select openers & bowler for 2nd innings.`.slice(
+          0,
+          240
+        );
+        liveToPersist = {
+          ...next,
+          status: 'innings-break',
+          statusNote: `Innings Break · Target ${targetScore} for ${newBatTeam} (${next.oversLimit} ov)`.slice(0, 180),
+          inningsNumber: 2,
+          target: targetScore,
+          firstInningsSummary: firstSummary,
+          battingTeam: newBatTeam,
+          battingShort: newBatShort,
+          bowlingTeam: newBowlTeam,
+          bowlingShort: newBowlShort,
+          runs: 0,
+          wickets: 0,
+          legalBalls: 0,
+          strikerName: '',
+          strikerRuns: 0,
+          strikerBalls: 0,
+          strikerFours: 0,
+          strikerSixes: 0,
+          nonStrikerName: '',
+          nonStrikerRuns: 0,
+          nonStrikerBalls: 0,
+          nonStrikerFours: 0,
+          nonStrikerSixes: 0,
+          bowlerName: '',
+          bowlerLegalBalls: 0,
+          bowlerMaidens: 0,
+          bowlerRuns: 0,
+          bowlerWickets: 0,
+          recentBalls: [],
+          lastCommentary: breakMsg,
+          commentaryLog: [breakMsg, ...next.commentaryLog].slice(0, 12),
+        };
+      }
+
       await recordDeliveryAndScore(
-        next,
-        {
-          matchId: next.activeMatchId || '',
-          inningsNumber: next.inningsNumber || 1,
-          overNumber,
-          ballInOver,
-          overLabel,
-          outcome: params.outcome,
-          runsAdded,
-          isLegal: params.isLegal,
-          strikerName: preStriker,
-          nonStrikerName: preNonStriker,
-          bowlerName: preBowler,
-          wicketType: params.wicketTypeValue,
-          dismissedBatter,
-          fielderName: params.fielderName?.trim() || '',
-          commentary: textNote,
-          seq,
-          timestampIso: new Date().toISOString(),
-        },
-        isAdmin
+        liveToPersist,
+        newDeliveryRecord,
+        isAdmin,
+        isFirstInningsComplete
       );
 
-      setDraftLive(next);
+      setDraftLive(liveToPersist);
       setCommentaryInput('');
       setWicketOpen(false);
       setWicketFielder('');
       setWicketNextBatter('');
       setWicketRuns('0');
       setWicketCommTouched(false);
-      showNotice(
-        'ok',
-        overCompleted
-          ? `Over ${overNumber} completed! Recorded ${params.outcome} (${next.battingShort} ${next.runs}/${next.wickets}). ${preBowler} cannot bowl consecutive overs — select another bowler for over ${overNumber + 1}.`
-          : `Recorded ${params.outcome} · ${next.battingShort} ${next.runs}/${next.wickets} (${overLabel})`
-      );
+
+      if (isFirstInningsComplete) {
+        showNotice(
+          'ok',
+          `1st Innings complete (${liveToPersist.firstInningsSummary})! Auto-switched to 2nd Innings: ${liveToPersist.battingTeam} need ${liveToPersist.target}. Select openers and bowler to begin.`
+        );
+      } else if (isMatchCompleted) {
+        const fixture = matches.find((m) => m.id === liveToPersist.activeMatchId);
+        if (fixture) {
+          try {
+            const monthYear = new Date().toLocaleString(undefined, {
+              month: 'long',
+              year: 'numeric',
+            });
+            const allDeliveriesWithLast: MatchDelivery[] = [
+              ...deliveries,
+              {
+                ...newDeliveryRecord,
+                id: `temp-${seq}`,
+                isPublic: true,
+              },
+            ];
+            const result = await completeMatchAndSyncStats(
+              fixture,
+              liveToPersist,
+              players,
+              allDeliveriesWithLast,
+              profile.name,
+              monthYear
+            );
+            setDraftLive({
+              ...liveToPersist,
+              status: 'completed',
+              statusNote: result.resultSummary.slice(0, 180),
+            });
+            showNotice(
+              'ok',
+              `Match completed! ${result.resultSummary} (Synced stats for ${result.syncedCount} player${result.syncedCount === 1 ? '' : 's'}).`
+            );
+          } catch (syncErr) {
+            showNotice(
+              'err',
+              `Match finished (${liveToPersist.statusNote}), but auto-syncing player stats failed: ${syncErr instanceof Error ? syncErr.message : 'Please try Complete Match & Sync Stats.'}`
+            );
+          }
+        } else {
+          showNotice('ok', `Match completed! ${liveToPersist.statusNote}`);
+        }
+      } else if (overCompleted && waitingForNextBatter) {
+        showNotice(
+          'ok',
+          `Over ${overNumber} completed & WICKET! Select next batter and a different bowler (not ${preBowler}) before continuing.`
+        );
+      } else if (waitingForNextBatter) {
+        showNotice(
+          'ok',
+          `Wicket recorded (${dismissedBatter} out)! Please select the next batter name and save before recording the next ball.`
+        );
+      } else if (overCompleted) {
+        const strikeInfo = liveToPersist.strikerName
+          ? ` ${liveToPersist.strikerName} on strike.`
+          : '';
+        showNotice(
+          'ok',
+          `Over ${overNumber} completed! Recorded ${params.outcome} (${liveToPersist.battingShort} ${liveToPersist.runs}/${liveToPersist.wickets}).${strikeInfo} Select another bowler (not ${preBowler}) for over ${overNumber + 1}.`
+        );
+      } else {
+        showNotice(
+          'ok',
+          `Recorded ${params.outcome} · ${liveToPersist.battingShort} ${liveToPersist.runs}/${liveToPersist.wickets} (${overLabel})`
+        );
+      }
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Unable to save ball.');
     } finally {
@@ -1171,6 +1354,22 @@ export function TeamManagerDrawer({
 
   const applyBall = async (ball: '0' | '1' | '2' | '3' | '4' | '6' | 'W' | 'Wd' | 'Nb') => {
     if (!canScorer) return;
+    if (draftLive.status === 'completed') {
+      showNotice(
+        'err',
+        isAdmin
+          ? 'This match is completed. Use "Rollback Last Ball" if closed by mistake.'
+          : 'This match is completed.'
+      );
+      return;
+    }
+    if (!draftLive.strikerName.trim() || !draftLive.nonStrikerName.trim()) {
+      showNotice(
+        'err',
+        'Please select both Striker and Non-Striker names and save before recording the next ball.'
+      );
+      return;
+    }
     const currentBowler = draftLive.bowlerName.trim();
     const prevOverBowler = getPrevOverBowler(draftLive);
     const newOverPending = isWaitingForNewOverBowler(draftLive);
@@ -1328,9 +1527,13 @@ export function TeamManagerDrawer({
   const handleSavePlayersOnCrease = async () => {
     if (!canScorer) return;
     const prevLive = draftLive;
-    const s = draftLive.strikerName.trim() || 'Striker';
-    const ns = draftLive.nonStrikerName.trim() || 'Non-Striker';
+    const s = draftLive.strikerName.trim();
+    const ns = draftLive.nonStrikerName.trim();
     const bw = draftLive.bowlerName.trim();
+    if (!s || !ns) {
+      showNotice('err', 'Please select both Striker and Non-Striker names before saving.');
+      return;
+    }
     const prevOverBowler = getPrevOverBowler(draftLive);
     if (
       isWaitingForNewOverBowler(draftLive) &&
@@ -1345,6 +1548,16 @@ export function TeamManagerDrawer({
       );
       return;
     }
+    const curInn = draftLive.inningsNumber || 1;
+    const batterRows = computeBatterStats(deliveries, curInn, true);
+    const sRow = batterRows.find((r) => r.name.trim().toLowerCase() === s.toLowerCase());
+    const nsRow = batterRows.find((r) => r.name.trim().toLowerCase() === ns.toLowerCase());
+    const bowlerStatsForSelection =
+      deliveries.length > 0 && bw
+        ? computeBowlerStats(deliveries, curInn, true).find(
+            (r) => r.name.trim().toLowerCase() === bw.toLowerCase()
+          )
+        : undefined;
     const nextCommentary = latestMsgManual
       ? draftLive.lastCommentary.trim().slice(0, 240)
       : buildSyncedLatestMessage(draftLive, s, ns, bw || 'TBD', 'players');
@@ -1355,16 +1568,20 @@ export function TeamManagerDrawer({
       nextCommentary
         ? [nextCommentary]
         : draftLive.commentaryLog;
-    const bowlerStatsForSelection =
-      deliveries.length > 0 && bw
-        ? computeBowlerStats(deliveries, draftLive.inningsNumber || 1).find(
-            (r) => r.name.trim().toLowerCase() === bw.toLowerCase()
-          )
-        : undefined;
     const updated: LiveScore = {
       ...draftLive,
+      status:
+        draftLive.status === 'innings-break' && s && ns && bw ? 'live' : draftLive.status,
       strikerName: s,
+      strikerRuns: sRow?.runs ?? 0,
+      strikerBalls: sRow?.balls ?? 0,
+      strikerFours: sRow?.fours ?? 0,
+      strikerSixes: sRow?.sixes ?? 0,
       nonStrikerName: ns,
+      nonStrikerRuns: nsRow?.runs ?? 0,
+      nonStrikerBalls: nsRow?.balls ?? 0,
+      nonStrikerFours: nsRow?.fours ?? 0,
+      nonStrikerSixes: nsRow?.sixes ?? 0,
       bowlerName: bw,
       ...(deliveries.length > 0
         ? {
@@ -1407,7 +1624,7 @@ export function TeamManagerDrawer({
     setFeedback(null);
     try {
       const monthYear = new Date().toLocaleString(undefined, { month: 'long', year: 'numeric' });
-      const synced = await completeMatchAndSyncStats(
+      const result = await completeMatchAndSyncStats(
         fixture,
         draftLive,
         players,
@@ -1415,13 +1632,41 @@ export function TeamManagerDrawer({
         profile.name,
         monthYear
       );
-      setDraftLive({ ...draftLive, status: 'completed' });
+      setDraftLive({
+        ...draftLive,
+        status: 'completed',
+        statusNote: result.resultSummary.slice(0, 180),
+      });
       showNotice(
         'ok',
-        `Match completed! Synced career stats, league-wise records, and rankings for ${synced} player(s).`
+        `Match completed! ${result.resultSummary} · Synced stats & rankings for ${result.syncedCount} player(s).`
       );
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Failed to complete match.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRollbackLastBall = async () => {
+    if (!isAdmin) return;
+    if (deliveries.length === 0) {
+      showNotice('err', 'No recorded deliveries to rollback.');
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const fixture = matches.find((m) => m.id === draftLive.activeMatchId);
+      const res = await rollbackLastDelivery(draftLive, deliveries, fixture);
+      setDraftLive(res.nextLive);
+      setConfirmRollback(false);
+      showNotice(
+        'ok',
+        `Rolled back ${res.removedDelivery.overLabel} (${res.removedDelivery.outcome})${res.revertedInnings ? ' and returned to 1st Innings' : ''}${res.reopenedMatch ? ' and reopened match' : ''}. You can now save the corrected ball.`
+      );
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Failed to rollback last ball.');
     } finally {
       setBusy(false);
     }
@@ -1455,13 +1700,18 @@ export function TeamManagerDrawer({
   const tossBatOptions = tossBatRoster.length > 0 ? tossBatRoster : players;
   const tossBowlOptions = tossBowlRoster.length > 0 ? tossBowlRoster : players;
 
+  const currentInningsDeliveriesForScorer = deliveries.filter(
+    (d) => (d.inningsNumber || 1) === (draftLive.inningsNumber || 1)
+  );
   const scorerOverGroups =
-    deliveries.length > 0
-      ? groupOutcomesByOver(deliveries.map((d) => ({ outcome: d.outcome, isLegal: d.isLegal })))
+    currentInningsDeliveriesForScorer.length > 0
+      ? groupOutcomesByOver(
+          currentInningsDeliveriesForScorer.map((d) => ({ outcome: d.outcome, isLegal: d.isLegal }))
+        )
       : groupOutcomesByOver(draftLive.recentBalls.map((b) => ({ outcome: b })));
   const activeBowlerHeaderStats = (() => {
     const bwName = draftLive.bowlerName.trim();
-    if (deliveries.length === 0) {
+    if (currentInningsDeliveriesForScorer.length === 0) {
       return {
         wickets: draftLive.bowlerWickets,
         runs: draftLive.bowlerRuns,
@@ -1471,9 +1721,11 @@ export function TeamManagerDrawer({
     if (!bwName) {
       return { wickets: 0, runs: 0, legalBalls: 0 };
     }
-    const found = computeBowlerStats(deliveries, draftLive.inningsNumber || 1).find(
-      (r) => r.name.trim().toLowerCase() === bwName.toLowerCase()
-    );
+    const found = computeBowlerStats(
+      currentInningsDeliveriesForScorer,
+      draftLive.inningsNumber || 1,
+      true
+    ).find((r) => r.name.trim().toLowerCase() === bwName.toLowerCase());
     return found ?? { wickets: 0, runs: 0, legalBalls: 0 };
   })();
   const prevOverBowlerName = getPrevOverBowler(draftLive);
@@ -1487,6 +1739,12 @@ export function TeamManagerDrawer({
   const bowlerNeedsAttention =
     draftLive.status !== 'completed' &&
     (!draftLive.bowlerName.trim() || bowlerRepeatedFromPrevOver);
+  const strikerNeedsAttention =
+    draftLive.status !== 'completed' && !draftLive.strikerName.trim();
+  const nonStrikerNeedsAttention =
+    draftLive.status !== 'completed' && !draftLive.nonStrikerName.trim();
+  const batterNeedsAttention = isWaitingForNewBatter(draftLive);
+  const outBatterNames = getOutBatterNames(draftLive);
 
   return (
     <div
@@ -2775,15 +3033,15 @@ export function TeamManagerDrawer({
                     disabled={!canScorer || busy}
                     onClick={async () => {
                       const prevLive = draftLive;
-                      const nextStriker = draftLive.nonStrikerName.trim() || 'Striker';
-                      const nextNonStriker = draftLive.strikerName.trim() || 'Non-Striker';
+                      const nextStriker = draftLive.nonStrikerName.trim();
+                      const nextNonStriker = draftLive.strikerName.trim();
                       const nextBowler = draftLive.bowlerName.trim();
                       const nextCommentary = latestMsgManual
                         ? draftLive.lastCommentary.trim().slice(0, 240)
                         : buildSyncedLatestMessage(
                             draftLive,
-                            nextStriker,
-                            nextNonStriker,
+                            nextStriker || 'TBD',
+                            nextNonStriker || 'TBD',
                             nextBowler || 'TBD',
                             'swap'
                           );
@@ -2850,7 +3108,9 @@ export function TeamManagerDrawer({
                     <div className="min-w-0">
                       <p className="text-[#9AB6A6] text-[10px] uppercase">Striker *</p>
                       <p className="font-semibold text-white truncate">
-                        {draftLive.strikerName}{' '}
+                        {draftLive.strikerName.trim() || (
+                          <span className="text-[#F5DF9A]">Select striker</span>
+                        )}{' '}
                         <span className="font-mono text-[#E4B85E]">
                           {draftLive.strikerRuns}({draftLive.strikerBalls})
                         </span>
@@ -2867,7 +3127,9 @@ export function TeamManagerDrawer({
                     <div className="min-w-0">
                       <p className="text-[#9AB6A6] text-[10px] uppercase">Non-Striker</p>
                       <p className="font-medium text-[#E5EDE8] truncate">
-                        {draftLive.nonStrikerName}{' '}
+                        {draftLive.nonStrikerName.trim() || (
+                          <span className="text-[#F5DF9A]">Select non-striker</span>
+                        )}{' '}
                         <span className="font-mono text-[#B8CEC1]">
                           {draftLive.nonStrikerRuns}({draftLive.nonStrikerBalls})
                         </span>
@@ -2932,7 +3194,24 @@ export function TeamManagerDrawer({
 
               {/* Players on Crease Selector (Both Admin & Scorer) */}
               <div className="p-3.5 bg-[#F6F8F6] border border-[#DCE3DE] rounded-md space-y-3">
-                {bowlerNeedsAttention && (
+                {draftLive.status === 'innings-break' && (
+                  <div className="px-3 py-2 text-xs font-medium bg-[#EEF6F2] border border-[#BDD8C9] text-[#124E36] rounded-md">
+                    Innings Break! 1st Innings: <strong>{draftLive.firstInningsSummary}</strong>. Target{' '}
+                    <strong>{draftLive.target}</strong> for <strong>{draftLive.battingTeam}</strong>. Select openers and bowler below, then click Save Player Names &amp; Message to start the 2nd innings.
+                  </div>
+                )}
+                {draftLive.status === 'completed' && (
+                  <div className="px-3 py-2 text-xs font-medium bg-[#EEF6F2] border border-[#BDD8C9] text-[#124E36] rounded-md">
+                    Match completed: <strong>{draftLive.statusNote}</strong>
+                    {isAdmin ? ' · Use "Rollback Last Ball" below if this match was closed by mistake.' : ''}
+                  </div>
+                )}
+                {batterNeedsAttention && draftLive.status !== 'innings-break' && (
+                  <div className="px-3 py-2 text-xs font-medium bg-[#FEF6E6] border border-[#E7C680] text-[#7A5200] rounded-md">
+                    Wicket! Please select the next batter name below and click Save Player Names &amp; Message before recording the next ball.
+                  </div>
+                )}
+                {bowlerNeedsAttention && draftLive.status !== 'innings-break' && (
                   <div className="px-3 py-2 text-xs font-medium bg-[#FEF6E6] border border-[#E7C680] text-[#7A5200] rounded-md">
                     {bowlerRepeatedFromPrevOver
                       ? `${prevOverBowlerName} bowled over ${Math.floor(draftLive.legalBalls / 6)} and cannot continue the next over. Please select a different bowler for over ${Math.floor(draftLive.legalBalls / 6) + 1}.`
@@ -2943,27 +3222,39 @@ export function TeamManagerDrawer({
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <label className="text-[11px] text-[#4B5B54] space-y-1">
-                    <span>Striker Name</span>
+                    <span className={strikerNeedsAttention ? 'font-semibold text-[#8A5A00]' : ''}>
+                      Striker Name{strikerNeedsAttention ? ' *' : ''}
+                    </span>
                     <PlayerSelectOrInput
-                      key={`striker-${draftLive.battingShort}-${draftLive.battingTeam}`}
+                      key={`striker-${draftLive.battingShort}-${draftLive.inningsNumber}-${outBatterNames.length}`}
                       disabled={busy}
                       value={draftLive.strikerName}
                       onChange={(next) => handleCreaseFieldChange('strikerName', next)}
                       options={battingNameOptions}
-                      placeholder="Select striker"
-                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                      placeholder="Select striker..."
+                      disabledOptionNames={[...outBatterNames, draftLive.nonStrikerName]}
+                      disabledReason="out / at crease"
+                      className={`w-full px-2.5 py-1.5 text-xs bg-white rounded-md text-[#141E1A] border ${
+                        strikerNeedsAttention ? 'border-[#D9A441] ring-1 ring-[#D9A441]' : 'border-[#DCE3DE]'
+                      }`}
                     />
                   </label>
                   <label className="text-[11px] text-[#4B5B54] space-y-1">
-                    <span>Non-Striker Name</span>
+                    <span className={nonStrikerNeedsAttention ? 'font-semibold text-[#8A5A00]' : ''}>
+                      Non-Striker Name{nonStrikerNeedsAttention ? ' *' : ''}
+                    </span>
                     <PlayerSelectOrInput
-                      key={`nonstriker-${draftLive.battingShort}-${draftLive.battingTeam}`}
+                      key={`nonstriker-${draftLive.battingShort}-${draftLive.inningsNumber}-${outBatterNames.length}`}
                       disabled={busy}
                       value={draftLive.nonStrikerName}
                       onChange={(next) => handleCreaseFieldChange('nonStrikerName', next)}
                       options={battingNameOptions}
-                      placeholder="Select non-striker"
-                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                      placeholder="Select non-striker..."
+                      disabledOptionNames={[...outBatterNames, draftLive.strikerName]}
+                      disabledReason="out / at crease"
+                      className={`w-full px-2.5 py-1.5 text-xs bg-white rounded-md text-[#141E1A] border ${
+                        nonStrikerNeedsAttention ? 'border-[#D9A441] ring-1 ring-[#D9A441]' : 'border-[#DCE3DE]'
+                      }`}
                     />
                   </label>
                   <label className="text-[11px] text-[#4B5B54] space-y-1">
@@ -2971,7 +3262,7 @@ export function TeamManagerDrawer({
                       Bowler Name{bowlerNeedsAttention ? ' *' : ''}
                     </span>
                     <PlayerSelectOrInput
-                      key={`bowler-${draftLive.bowlingShort}-${draftLive.bowlingTeam}-${newOverBowlerRequired ? 'new' : 'cur'}`}
+                      key={`bowler-${draftLive.bowlingShort}-${draftLive.inningsNumber}-${newOverBowlerRequired ? 'new' : 'cur'}`}
                       disabled={busy}
                       value={draftLive.bowlerName}
                       onChange={(next) => handleCreaseFieldChange('bowlerName', next)}
@@ -3203,13 +3494,19 @@ export function TeamManagerDrawer({
                       </label>
                     )}
                     <label className="text-[11px] text-[#4B5B54] space-y-1">
-                      <span>Next Batter Coming In</span>
+                      <span>Next Batter Coming In (or leave blank to choose after)</span>
                       <PlayerSelectOrInput
-                        key={`wicket-next-${draftLive.battingShort}`}
+                        key={`wicket-next-${draftLive.battingShort}-${draftLive.inningsNumber}-${outBatterNames.length}`}
                         value={wicketNextBatter}
                         onChange={setWicketNextBatter}
                         options={battingNameOptions}
-                        placeholder="Optional next batter"
+                        placeholder="Choose next batter..."
+                        disabledOptionNames={[
+                          ...outBatterNames,
+                          draftLive.strikerName,
+                          draftLive.nonStrikerName,
+                        ]}
+                        disabledReason="out / at crease"
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#EFC6C6] rounded-md text-[#141E1A]"
                       />
                     </label>
@@ -3346,6 +3643,38 @@ export function TeamManagerDrawer({
                     >
                       Save Score Details
                     </button>
+                    {deliveries.length > 0 && (
+                      !confirmRollback ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmRollback(true)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[#E7C680] bg-[#FEF6E6] text-[#7A5200] rounded-md hover:bg-[#FCEAC4] disabled:opacity-40 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          Rollback Last Ball
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRollbackLastBall()}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#9C6F19] text-white rounded-md hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                          >
+                            Confirm Rollback
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmRollback(false)}
+                            className="px-3 py-2 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )
+                    )}
                     {draftLive.activeMatchId && draftLive.status !== 'completed' && (
                       <button
                         type="button"

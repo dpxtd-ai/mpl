@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowUpDown, Search } from 'lucide-react';
+import { TeamWiseLeagueStats } from './MatchScorecardStats';
 import { PlayerAvatar } from './PlayerAvatar';
 import type { AuctionStatus, Player, PlayerRole, Team } from '../types/cricket';
 
@@ -37,6 +38,7 @@ export function SquadSection({
   const [queryText, setQueryText] = useState('');
   const [sortBy, setSortBy] = useState<SortField>('rank');
   const [sortDesc, setSortDesc] = useState(false);
+  const [sectionTab, setSectionTab] = useState<'pool' | 'stats'>('pool');
 
   const filteredPlayers = useMemo(() => {
     const q = queryText.trim().toLowerCase();
@@ -110,6 +112,36 @@ export function SquadSection({
           </div>
         </div>
 
+        <div className="flex items-center gap-1 p-1 bg-[#E9EEEA] rounded-md w-fit">
+          {(
+            [
+              { id: 'pool', label: 'Player Pool' },
+              { id: 'stats', label: 'Team-wise Stats' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSectionTab(item.id)}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
+                sectionTab === item.id
+                  ? 'bg-white text-[#141E1A] shadow-sm'
+                  : 'text-[#4B5B54] hover:text-[#141E1A]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {sectionTab === 'stats' ? (
+          <TeamWiseLeagueStats
+            teams={teams}
+            players={players}
+            onSelectPlayer={onSelectPlayer}
+          />
+        ) : (
+        <>
         {/* Filter Controls */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
@@ -384,6 +416,8 @@ export function SquadSection({
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
     </section>
   );

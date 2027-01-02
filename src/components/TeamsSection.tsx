@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { TeamWiseLeagueStats } from './MatchScorecardStats';
 import { PlayerAvatar } from './PlayerAvatar';
 import type { Player, Team } from '../types/cricket';
 
@@ -19,6 +20,7 @@ export function TeamsSection({
   canManage = false,
 }: TeamsSectionProps) {
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
+  const [viewTab, setViewTab] = useState<'overview' | 'stats'>('overview');
 
   return (
     <section id="teams" className="bg-white border-b border-[#DCE3DE]">
@@ -44,7 +46,35 @@ export function TeamsSection({
           )}
         </div>
 
-        {teams.length === 0 ? (
+        <div className="flex items-center gap-1 p-1 bg-[#EEF2EF] rounded-md w-fit">
+          {(
+            [
+              { id: 'overview', label: 'Teams Overview' },
+              { id: 'stats', label: 'Team-wise Stats' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setViewTab(item.id)}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap cursor-pointer ${
+                viewTab === item.id
+                  ? 'bg-white text-[#141E1A] shadow-sm'
+                  : 'text-[#4B5B54] hover:text-[#141E1A]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {viewTab === 'stats' ? (
+          <TeamWiseLeagueStats
+            teams={teams}
+            players={players}
+            onSelectPlayer={onSelectPlayer}
+          />
+        ) : teams.length === 0 ? (
           <div className="border border-[#DCE3DE] rounded-lg p-10 text-center text-sm text-[#4B5B54]">
             No teams created yet. Open <strong className="text-[#141E1A]">Manage League</strong> to create teams and assign points budgets.
           </div>

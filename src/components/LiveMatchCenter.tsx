@@ -1,21 +1,21 @@
 import { useMemo, useState } from 'react';
 import { Activity, Clock, MapPin, Trophy } from 'lucide-react';
 import {
-  calcEconomy,
   calcRequiredRunRate,
   calcRunRate,
-  calcStrikeRate,
-  computeBowlerStats,
+  computeManOfTheMatch,
   formatOvers,
   groupOutcomesByOver,
 } from '../lib/cricketService';
+import { MatchScorecardStats } from './MatchScorecardStats';
 import { PlayerAvatar } from './PlayerAvatar';
-import type { LiveScore, MatchDelivery, Player } from '../types/cricket';
+import type { LiveScore, MatchDelivery, MatchFixture, Player } from '../types/cricket';
 
 interface LiveMatchCenterProps {
   live: LiveScore;
   players: Player[];
   deliveries: MatchDelivery[];
+  matches?: MatchFixture[];
   isLiveSynced: boolean;
   onOpenSchedule: () => void;
   canSchedule?: boolean;
@@ -27,6 +27,7 @@ export function LiveMatchCenter({
   live,
   players,
   deliveries,
+  matches = [],
   isLiveSynced,
   onOpenSchedule,
   canSchedule = false,
@@ -39,49 +40,16 @@ export function LiveMatchCenter({
   const rrr = calcRequiredRunRate(live.target, live.runs, live.legalBalls, live.oversLimit);
   const ballsLeft = Math.max(0, live.oversLimit * 6 - live.legalBalls);
   const runsNeeded = Math.max(0, live.target - live.runs);
-  const activeBowlerKey = live.bowlerName.trim().toLowerCase();
-  const bowlerRows = useMemo(() => {
-    const computed = computeBowlerStats(deliveries, live.inningsNumber || 1);
-    if (computed.length === 0) {
-      return [
-        {
-          name: live.bowlerName.trim(),
-          legalBalls: live.bowlerLegalBalls,
-          maidens: live.bowlerMaidens,
-          runs: live.bowlerRuns,
-          wickets: live.bowlerWickets,
-          isActive: Boolean(live.bowlerName.trim()),
-        },
-      ];
-    }
-    const rows = computed.map((r) => ({
-      ...r,
-      isActive: Boolean(activeBowlerKey) && r.name.trim().toLowerCase() === activeBowlerKey,
-    }));
-    if (
-      live.bowlerName.trim() &&
-      !rows.some((r) => r.name.trim().toLowerCase() === activeBowlerKey)
-    ) {
-      rows.push({
-        name: live.bowlerName.trim(),
-        legalBalls: 0,
-        maidens: 0,
-        runs: 0,
-        wickets: 0,
-        isActive: true,
-      });
-    }
-    return rows;
-  }, [
-    deliveries,
-    live.inningsNumber,
-    live.bowlerName,
-    live.bowlerLegalBalls,
-    live.bowlerMaidens,
-    live.bowlerRuns,
-    live.bowlerWickets,
-    activeBowlerKey,
-  ]);
+
+  const activeFixture = useMemo(
+    () => matches.find((m) => m.id === live.activeMatchId),
+    [matches, live.activeMatchId]
+  );
+
+  const playerOfMatch = useMemo(() => {
+    if (live.status !== 'completed') return '';
+    return activeFixture?.playerOfMatch || computeManOfTheMatch(deliveries);
+  }, [live.status, activeFixture?.playerOfMatch, deliveries]);
 
   const playerPhotoMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -96,14 +64,20 @@ export function LiveMatchCenter({
 
   const photoFor = (name: string) => playerPhotoMap.get(name.trim().toLowerCase()) ?? '';
 
+  const currentInningsDeliveries = useMemo(() => {
+    const cur = live.inningsNumber || 1;
+    const filtered = deliveries.filter((d) => (d.inningsNumber || 1) === cur);
+    return filtered.length > 0 ? filtered : deliveries;
+  }, [deliveries, live.inningsNumber]);
+
   const overGroups = useMemo(() => {
-    if (deliveries.length > 0) {
+    if (currentInningsDeliveries.length > 0) {
       return groupOutcomesByOver(
-        deliveries.map((d) => ({ outcome: d.outcome, isLegal: d.isLegal }))
+        currentInningsDeliveries.map((d) => ({ outcome: d.outcome, isLegal: d.isLegal }))
       );
     }
     return groupOutcomesByOver(live.recentBalls.map((b) => ({ outcome: b })));
-  }, [deliveries, live.recentBalls]);
+  }, [currentInningsDeliveries, live.recentBalls]);
 
   const orderedDeliveries = useMemo(
     () => [...deliveries].sort((a, b) => b.seq - a.seq),
@@ -228,6 +202,12 @@ export function LiveMatchCenter({
                   {live.statusNote}
                   {live.firstInningsSummary ? ` · 1st Inns: ${live.firstInningsSummary}` : ''}
                 </p>
+                {playerOfMatch && (
+                  <p className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-[#D9A441]/15 border border-[#D9A441]/40 text-xs font-medium text-[#F5DF9A]">
+                    <Trophy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Man of the Match: {playerOfMatch}</span>
+                  </p>
+                )}
               </div>
 
               <div className="lg:col-span-6 grid grid-cols-2 sm:grid-cols-4 gap-6 lg:justify-items-end">
@@ -260,144 +240,14 @@ export function LiveMatchCenter({
 
             {tab === 'scorecard' && (
               <div className="pt-8 grid grid-cols-1 lg:grid-cols-12 gap-10">
-                <div className="lg:col-span-7 overflow-x-auto">
-                  <h3 className="font-display text-lg font-bold tracking-wide text-white mb-4">
-                    At the Crease
-                  </h3>
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-white/15 text-xs text-[#9AB6A6]">
-                        <th className="py-2.5 pr-4 font-medium">Batter</th>
-                        <th className="py-2.5 px-3 font-medium text-right">R</th>
-                        <th className="py-2.5 px-3 font-medium text-right">B</th>
-                        <th className="py-2.5 px-3 font-medium text-right">4s</th>
-                        <th className="py-2.5 px-3 font-medium text-right">6s</th>
-                        <th className="py-2.5 pl-3 font-medium text-right">SR</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/10 text-sm">
-                      <tr>
-                        <td className="py-3 pr-4 font-medium text-white">
-                          <div className="flex items-center gap-2.5">
-                            <PlayerAvatar
-                              name={live.strikerName}
-                              photoUrl={photoFor(live.strikerName)}
-                              size="sm"
-                              dark
-                            />
-                            <span className="truncate">
-                              {live.strikerName} <span className="text-[#E4B85E]">*</span>
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-white">
-                          {live.strikerRuns}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {live.strikerBalls}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {live.strikerFours}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {live.strikerSixes}
-                        </td>
-                        <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {calcStrikeRate(live.strikerRuns, live.strikerBalls)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 pr-4 font-medium text-[#E5EDE8]">
-                          <div className="flex items-center gap-2.5">
-                            <PlayerAvatar
-                              name={live.nonStrikerName}
-                              photoUrl={photoFor(live.nonStrikerName)}
-                              size="sm"
-                              dark
-                            />
-                            <span className="truncate">{live.nonStrikerName}</span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-white">
-                          {live.nonStrikerRuns}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {live.nonStrikerBalls}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {live.nonStrikerFours}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {live.nonStrikerSixes}
-                        </td>
-                        <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                          {calcStrikeRate(live.nonStrikerRuns, live.nonStrikerBalls)}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-
-                  <h3 className="font-display text-lg font-bold tracking-wide text-white mt-8 mb-4">
-                    Bowling Figures
-                  </h3>
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-white/15 text-xs text-[#9AB6A6]">
-                        <th className="py-2.5 pr-4 font-medium">Bowler</th>
-                        <th className="py-2.5 px-3 font-medium text-right">O</th>
-                        <th className="py-2.5 px-3 font-medium text-right">M</th>
-                        <th className="py-2.5 px-3 font-medium text-right">R</th>
-                        <th className="py-2.5 px-3 font-medium text-right">W</th>
-                        <th className="py-2.5 pl-3 font-medium text-right">Econ</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/10 text-sm">
-                      {bowlerRows.map((bowler, idx) => (
-                        <tr key={`${bowler.name || 'empty'}-${idx}`}>
-                          <td className="py-3 pr-4 font-medium text-white">
-                            <div className="flex items-center gap-2.5">
-                              <PlayerAvatar
-                                name={bowler.name}
-                                photoUrl={photoFor(bowler.name)}
-                                size="sm"
-                                dark
-                              />
-                              <span className="truncate">
-                                {bowler.name || 'Select next bowler'}
-                                {bowler.isActive && bowler.name ? (
-                                  <span className="text-[#E4B85E] ml-1">*</span>
-                                ) : null}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                            {formatOvers(bowler.legalBalls)}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                            {bowler.maidens}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                            {bowler.runs}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-white">
-                            {bowler.wickets}
-                          </td>
-                          <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#C9DAD0]">
-                            {calcEconomy(bowler.runs, bowler.legalBalls)}
-                          </td>
-                        </tr>
-                      ))}
-                      {deliveries.length > 0 &&
-                        !live.bowlerName.trim() &&
-                        live.status !== 'completed' && (
-                          <tr>
-                            <td className="py-3 pr-4 text-[#F5DF9A] text-xs" colSpan={6}>
-                              Over completed — waiting for next bowler selection.
-                            </td>
-                          </tr>
-                        )}
-                    </tbody>
-                  </table>
+                <div className="lg:col-span-7">
+                  <MatchScorecardStats
+                    deliveries={deliveries}
+                    players={players}
+                    live={live}
+                    fixture={activeFixture}
+                    variant="dark"
+                  />
                 </div>
 
                 <div className="lg:col-span-5 flex flex-col justify-between gap-6">

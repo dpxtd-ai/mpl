@@ -316,12 +316,12 @@ service cloud.firestore {
       && isNumberInRange(data.target, 0, 1000)
       && isNumberInRange(data.inningsNumber, 1, 4)
       && isShortString(data.firstInningsSummary, 0, 80)
-      && isShortString(data.strikerName, 1, 80)
+      && isShortString(data.strikerName, 0, 80)
       && isNumberInRange(data.strikerRuns, 0, 500)
       && isNumberInRange(data.strikerBalls, 0, 600)
       && isNumberInRange(data.strikerFours, 0, 100)
       && isNumberInRange(data.strikerSixes, 0, 50)
-      && isShortString(data.nonStrikerName, 1, 80)
+      && isShortString(data.nonStrikerName, 0, 80)
       && isNumberInRange(data.nonStrikerRuns, 0, 500)
       && isNumberInRange(data.nonStrikerBalls, 0, 600)
       && isNumberInRange(data.nonStrikerFours, 0, 100)
@@ -512,6 +512,16 @@ service cloud.firestore {
             && incoming().jerseyNumber == existing().jerseyNumber
             && incoming().role == existing().role
             && incoming().basePoints == existing().basePoints
+            && incoming().isPublic == existing().isPublic) ||
+          (canManageScorer()
+            && incoming().name == existing().name
+            && incoming().jerseyNumber == existing().jerseyNumber
+            && incoming().role == existing().role
+            && incoming().basePoints == existing().basePoints
+            && incoming().soldPoints == existing().soldPoints
+            && incoming().auctionStatus == existing().auctionStatus
+            && incoming().teamId == existing().teamId
+            && incoming().teamName == existing().teamName
             && incoming().isPublic == existing().isPublic)
         );
       allow delete: if isValidId(playerId) && isAdmin();
@@ -521,7 +531,28 @@ service cloud.firestore {
       allow get: if isValidId(matchId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
       allow create: if isValidId(matchId) && isValidMatchFixture(incoming()) && canManageSchedule();
-      allow update: if isValidId(matchId) && isAdmin() && isValidMatchFixture(incoming());
+      allow update: if isValidId(matchId)
+        && isValidMatchFixture(incoming())
+        && (
+          isAdmin() ||
+          (canManageScorer()
+            && existing().status == 'live'
+            && incoming().status == 'completed'
+            && incoming().teamAId == existing().teamAId
+            && incoming().teamBId == existing().teamBId
+            && incoming().teamAName == existing().teamAName
+            && incoming().teamBName == existing().teamBName
+            && incoming().teamAShort == existing().teamAShort
+            && incoming().teamBShort == existing().teamBShort
+            && incoming().format == existing().format
+            && incoming().overs == existing().overs
+            && incoming().date == existing().date
+            && incoming().time == existing().time
+            && incoming().venue == existing().venue
+            && incoming().series == existing().series
+            && incoming().sortOrder == existing().sortOrder
+            && incoming().isPublic == existing().isPublic)
+        );
       allow delete: if isValidId(matchId) && isAdmin();
     }
 
@@ -538,12 +569,26 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (canManageScorer()
-            && incoming().runs >= existing().runs
-            && incoming().wickets >= existing().wickets
-            && incoming().legalBalls >= existing().legalBalls
             && incoming().format == existing().format
             && incoming().oversLimit == existing().oversLimit
-            && incoming().isPublic == existing().isPublic)
+            && incoming().isPublic == existing().isPublic
+            && (
+              (incoming().inningsNumber == existing().inningsNumber
+                && incoming().runs >= existing().runs
+                && incoming().wickets >= existing().wickets
+                && incoming().legalBalls >= existing().legalBalls)
+              || (existing().inningsNumber == 1
+                && incoming().inningsNumber == 2
+                && incoming().runs == 0
+                && incoming().wickets == 0
+                && incoming().legalBalls == 0
+                && incoming().target >= existing().runs + 1
+                && incoming().target <= existing().runs + 21
+                && incoming().battingTeam == existing().bowlingTeam
+                && incoming().bowlingTeam == existing().battingTeam
+                && incoming().battingShort == existing().bowlingShort
+                && incoming().bowlingShort == existing().battingShort)
+            ))
         );
       allow delete: if isValidId(matchId) && isAdmin();
     }

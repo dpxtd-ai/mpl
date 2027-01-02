@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, ChevronDown, Clock, ListOrdered, MapPin, Radio, Trophy } from 'lucide-react';
 import { fetchMatchDeliveries, groupOutcomesByOver } from '../lib/cricketService';
+import { MatchScorecardStats } from './MatchScorecardStats';
 import { PlayerAvatar } from './PlayerAvatar';
 import type { MatchDelivery, MatchFixture, MatchFormat, MatchStatus, Player } from '../types/cricket';
 
@@ -276,8 +277,8 @@ export function ScheduleSection({
                             <ListOrdered className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>
                               {isBallLogOpen
-                                ? 'Hide All Deliveries'
-                                : 'View All Deliveries / Ball-by-Ball Tally'}
+                                ? 'Hide Scorecard & Deliveries'
+                                : 'View Scorecard & Ball-by-Ball Tally'}
                             </span>
                           </button>
 
@@ -291,7 +292,14 @@ export function ScheduleSection({
                                 </p>
                               ) : (
                                 <>
-                                  <div className="space-y-1.5">
+                                  <MatchScorecardStats
+                                    deliveries={matchDeliveries}
+                                    players={players}
+                                    fixture={m}
+                                    variant="light"
+                                  />
+
+                                  <div className="space-y-1.5 pt-2 border-t border-[#E3E9E5]">
                                     <p className="text-[11px] font-semibold uppercase tracking-wide text-[#4B5B54]">
                                       Over-wise Summary ({matchDeliveries.length} balls)
                                     </p>
