@@ -8,6 +8,7 @@ import {
   Plus,
   Radio,
   RotateCcw,
+  Shield,
   Trash2,
   Trophy,
   Upload,
@@ -1833,7 +1834,7 @@ export function TeamManagerDrawer({
         <>
           {/* Navigation tabs */}
           <div className="border-b border-[#DCE3DE] shrink-0 w-full bg-white">
-            <div className="max-w-[1100px] w-full mx-auto px-4 sm:px-6 pt-1 flex items-center gap-1 overflow-x-auto overflow-y-hidden">
+            <div className="max-w-[1100px] w-full mx-auto px-3 sm:px-6 pt-1 flex items-center gap-1 overflow-x-auto overflow-y-hidden no-scrollbar">
               {visibleTabs.map((item) => (
                 <button
                   key={item.id}
@@ -1842,7 +1843,7 @@ export function TeamManagerDrawer({
                     setFeedback(null);
                     setTab(item.id);
                   }}
-                  className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[42px] ${
                     tab === item.id
                       ? 'border-[#124E36] text-[#141E1A]'
                       : 'border-transparent text-[#4B5B54] hover:text-[#141E1A]'
@@ -3335,14 +3336,14 @@ export function TeamManagerDrawer({
               />
 
               {/* Primary Ball Scoring Buttons */}
-              <div className="grid grid-cols-5 gap-2">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                 {(['0', '1', '2', '3', '4', '6', 'W', 'Wd', 'Nb'] as const).map((ball) => (
                   <button
                     key={ball}
                     type="button"
                     disabled={!canScorer || busy}
                     onClick={() => void applyBall(ball)}
-                    className={`py-2.5 text-sm font-mono font-semibold rounded-md border cursor-pointer disabled:opacity-40 ${
+                    className={`min-h-[46px] py-2.5 text-sm font-mono font-semibold rounded-lg border cursor-pointer disabled:opacity-40 active:scale-[0.97] transition-all ${
                       ball === 'W'
                         ? 'bg-[#9E2A2B] border-[#9E2A2B] text-white hover:opacity-90'
                         : ball === '4' || ball === '6'
@@ -3356,33 +3357,35 @@ export function TeamManagerDrawer({
               </div>
 
               {/* Addition by Run / Extra Runs Option */}
-              <div className="p-3.5 rounded-md border border-[#DCE3DE] bg-[#FAFBF9] space-y-2.5">
-                <p className="text-xs font-medium text-[#141E1A]">
+              <div className="p-3.5 sm:p-4 rounded-lg border border-[#DCE3DE] bg-[#FAFBF9] space-y-2.5">
+                <p className="text-xs font-semibold text-[#141E1A]">
                   Addition by Run (Extra / Overthrow / Wd+R / Nb+R)
                 </p>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
                   <select
                     disabled={busy}
                     value={extraKind}
                     onChange={(e) => setExtraKind(e.target.value as 'run' | 'Wd' | 'Nb')}
-                    className="px-2.5 py-1.5 text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                    className="w-full sm:w-auto min-h-[40px] px-2.5 py-2 text-sm sm:text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                   >
                     <option value="run">Runs (+R)</option>
                     <option value="Wd">Wide + Runs (Wd+R)</option>
                     <option value="Nb">No Ball + Runs (Nb+R)</option>
                   </select>
-                  {[1, 2, 3, 4, 5, 6].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleAddExtraRuns(extraKind, n)}
-                      className="px-2.5 py-1.5 text-xs font-mono font-semibold bg-white border border-[#CBD5CE] rounded-md text-[#141E1A] hover:border-[#124E36] hover:text-[#124E36] cursor-pointer disabled:opacity-40"
-                    >
-                      +{n}
-                    </button>
-                  ))}
-                  <div className="inline-flex items-center gap-1.5 ml-auto">
+                  <div className="grid grid-cols-6 sm:flex gap-1.5 w-full sm:w-auto">
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleAddExtraRuns(extraKind, n)}
+                        className="min-h-[40px] px-2.5 py-1.5 text-xs font-mono font-semibold bg-white border border-[#CBD5CE] rounded-md text-[#141E1A] hover:border-[#124E36] hover:text-[#124E36] active:scale-[0.97] transition-all cursor-pointer disabled:opacity-40"
+                      >
+                        +{n}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
                     <input
                       type="number"
                       min={0}
@@ -3390,13 +3393,13 @@ export function TeamManagerDrawer({
                       disabled={busy}
                       value={extraRunsInput}
                       onChange={(e) => setExtraRunsInput(e.target.value)}
-                      className="w-16 px-2 py-1.5 text-xs font-mono bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                      className="w-20 sm:w-16 min-h-[40px] px-2.5 py-1.5 text-sm sm:text-xs font-mono bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
                     />
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleAddExtraRuns(extraKind, Number(extraRunsInput) || 0)}
-                      className="px-3 py-1.5 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] cursor-pointer disabled:opacity-40"
+                      className="flex-1 sm:flex-none min-h-[40px] px-3.5 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-40"
                     >
                       Add Runs
                     </button>
@@ -3552,9 +3555,20 @@ export function TeamManagerDrawer({
                 </form>
               )}
 
-              {isAdmin && (
-                <>
-                  <div className="pt-4 border-t border-[#DCE3DE] grid grid-cols-2 gap-3">
+              {isAdmin && !isActiveStaff && (
+                <div className="p-3.5 sm:p-4 rounded-lg border border-[#DCE3DE] bg-[#FAFBF9] space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 border-b border-[#E4EAE5] pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-[#124E36] shrink-0" aria-hidden="true" />
+                      <p className="text-xs font-semibold text-[#141E1A]">
+                        Admin Override Controls
+                      </p>
+                    </div>
+                    <p className="text-[11px] text-[#5B6B64]">
+                      Admin only &middot; Innings switching, match completion, and stats sync run automatically.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="text-xs text-[#4B5B54] space-y-1">
                       <span>Match Status</span>
                       <select
@@ -3563,7 +3577,7 @@ export function TeamManagerDrawer({
                         onChange={(e) =>
                           setDraftLive({ ...draftLive, status: e.target.value as LiveMatchStatus })
                         }
-                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
+                        className="w-full min-h-[40px] px-2.5 py-2 text-sm sm:text-xs border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
                       >
                         <option value="upcoming">Standby</option>
                         <option value="live">Live</option>
@@ -3576,7 +3590,7 @@ export function TeamManagerDrawer({
                       <select
                         value={draftLive.format}
                         disabled
-                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#64756D] bg-[#EEF2EF] cursor-not-allowed"
+                        className="w-full min-h-[40px] px-2.5 py-2 text-sm sm:text-xs border border-[#DCE3DE] rounded-md text-[#64756D] bg-[#EEF2EF] cursor-not-allowed"
                       >
                         <option value="Overarm">Overarm</option>
                         <option value="Underarm">Underarm</option>
@@ -3592,7 +3606,7 @@ export function TeamManagerDrawer({
                         onChange={(e) =>
                           setDraftLive({ ...draftLive, runs: Math.max(0, Number(e.target.value)) })
                         }
-                        className="w-full px-2.5 py-2 text-sm font-mono border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                        className="w-full min-h-[40px] px-2.5 py-2 text-sm sm:text-xs font-mono border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
                       />
                     </label>
                     <label className="text-xs text-[#4B5B54] space-y-1">
@@ -3609,10 +3623,10 @@ export function TeamManagerDrawer({
                             wickets: Math.max(0, Math.min(10, Number(e.target.value))),
                           })
                         }
-                        className="w-full px-2.5 py-2 text-sm font-mono border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                        className="w-full min-h-[40px] px-2.5 py-2 text-sm sm:text-xs font-mono border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
                       />
                     </label>
-                    <label className="col-span-2 text-xs text-[#4B5B54] space-y-1">
+                    <label className="sm:col-span-2 text-xs text-[#4B5B54] space-y-1">
                       <span>Status Note</span>
                       <input
                         disabled={busy}
@@ -3620,11 +3634,11 @@ export function TeamManagerDrawer({
                         onChange={(e) =>
                           setDraftLive({ ...draftLive, statusNote: e.target.value })
                         }
-                        className="w-full px-2.5 py-2 text-sm border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                        className="w-full min-h-[40px] px-2.5 py-2 text-sm sm:text-xs border border-[#DCE3DE] rounded-md text-[#141E1A] bg-white"
                       />
                     </label>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2">
                     <button
                       type="button"
                       disabled={busy}
@@ -3639,7 +3653,7 @@ export function TeamManagerDrawer({
                           setBusy(false);
                         }
                       }}
-                      className="px-4 py-2 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-40 cursor-pointer"
+                      className="w-full sm:w-auto min-h-[40px] px-4 py-2 text-xs font-medium bg-[#141E1A] text-white rounded-md hover:bg-[#23322C] disabled:opacity-40 cursor-pointer"
                     >
                       Save Score Details
                     </button>
@@ -3649,18 +3663,18 @@ export function TeamManagerDrawer({
                           type="button"
                           disabled={busy}
                           onClick={() => setConfirmRollback(true)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[#E7C680] bg-[#FEF6E6] text-[#7A5200] rounded-md hover:bg-[#FCEAC4] disabled:opacity-40 cursor-pointer"
+                          className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[#E7C680] bg-[#FEF6E6] text-[#7A5200] rounded-md hover:bg-[#FCEAC4] disabled:opacity-40 cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                           Rollback Last Ball
                         </button>
                       ) : (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 w-full sm:w-auto">
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleRollbackLastBall()}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#9C6F19] text-white rounded-md hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                            className="flex-1 sm:flex-none min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#9C6F19] text-white rounded-md hover:opacity-90 disabled:opacity-40 cursor-pointer"
                           >
                             Confirm Rollback
                           </button>
@@ -3668,7 +3682,7 @@ export function TeamManagerDrawer({
                             type="button"
                             disabled={busy}
                             onClick={() => setConfirmRollback(false)}
-                            className="px-3 py-2 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
+                            className="flex-1 sm:flex-none min-h-[40px] px-3 py-2 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -3680,7 +3694,7 @@ export function TeamManagerDrawer({
                         type="button"
                         disabled={busy}
                         onClick={() => void handleCompleteActiveMatch()}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-40 cursor-pointer"
+                        className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-40 cursor-pointer"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                         Complete Match &amp; Sync Stats
@@ -3691,12 +3705,12 @@ export function TeamManagerDrawer({
                         type="button"
                         disabled={busy}
                         onClick={() => setConfirmResetLive(true)}
-                        className="px-3.5 py-2 text-xs font-medium border border-[#EFC6C6] bg-white text-[#9E2A2B] rounded-md hover:bg-[#FDF2F2] cursor-pointer"
+                        className="w-full sm:w-auto min-h-[40px] px-3.5 py-2 text-xs font-medium border border-[#EFC6C6] bg-white text-[#9E2A2B] rounded-md hover:bg-[#FDF2F2] cursor-pointer"
                       >
                         Delete Live Score
                       </button>
                     ) : (
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 w-full sm:w-auto">
                         <button
                           type="button"
                           disabled={busy}
@@ -3712,7 +3726,7 @@ export function TeamManagerDrawer({
                               setBusy(false);
                             }
                           }}
-                          className="px-3 py-2 text-xs font-medium bg-[#9E2A2B] text-white rounded-md cursor-pointer"
+                          className="flex-1 sm:flex-none min-h-[40px] px-3 py-2 text-xs font-medium bg-[#9E2A2B] text-white rounded-md cursor-pointer"
                         >
                           Confirm Delete
                         </button>
@@ -3720,14 +3734,14 @@ export function TeamManagerDrawer({
                           type="button"
                           disabled={busy}
                           onClick={() => setConfirmResetLive(false)}
-                          className="px-3 py-2 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
+                          className="flex-1 sm:flex-none min-h-[40px] px-3 py-2 text-xs font-medium border border-[#DCE3DE] bg-white text-[#4B5B54] rounded-md cursor-pointer"
                         >
                           Cancel
                         </button>
                       </div>
                     )}
                   </div>
-                </>
+                </div>
               )}
             </div>
           )}

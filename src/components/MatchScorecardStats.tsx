@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   calcEconomy,
   calcStrikeRate,
@@ -15,6 +15,8 @@ interface MatchScorecardStatsProps {
   live?: LiveScore;
   fixture?: MatchFixture;
   variant?: 'dark' | 'light';
+  selectedInnings?: 1 | 2;
+  hideTeamTabs?: boolean;
 }
 
 const DEFAULT_VISIBLE_LIMIT = 4;
@@ -25,6 +27,8 @@ export function MatchScorecardStats({
   live,
   fixture,
   variant = 'dark',
+  selectedInnings,
+  hideTeamTabs = false,
 }: MatchScorecardStatsProps) {
   const isDark = variant === 'dark';
 
@@ -39,8 +43,19 @@ export function MatchScorecardStats({
   const [showAllBowlers, setShowAllBowlers] = useState(false);
 
   const activeTab: 'inn1' | 'inn2' =
-    selectedTeamTab === 'inn2' && !hasInn2 && currentInnings < 2 ? 'inn1' : selectedTeamTab;
+    selectedInnings !== undefined
+      ? selectedInnings === 2
+        ? 'inn2'
+        : 'inn1'
+      : selectedTeamTab === 'inn2' && !hasInn2 && currentInnings < 2
+        ? 'inn1'
+        : selectedTeamTab;
   const activeInningsNum = activeTab === 'inn2' ? 2 : 1;
+
+  useEffect(() => {
+    setShowAllBatters(false);
+    setShowAllBowlers(false);
+  }, [activeInningsNum]);
 
   const teamLabels = useMemo(() => {
     if (live) {
@@ -207,7 +222,7 @@ export function MatchScorecardStats({
 
   return (
     <div className="space-y-6">
-      {showTeamTabs && (
+      {showTeamTabs && !hideTeamTabs && (
         <div className="flex flex-wrap items-center gap-2">
           <div
             className={`inline-flex items-center gap-1 p-1 rounded-md ${
@@ -268,8 +283,8 @@ export function MatchScorecardStats({
       )}
 
       {/* Batting Statistics */}
-      <div className="overflow-x-auto">
-        <div className="flex items-center justify-between gap-3 mb-3">
+      <div className="overflow-x-auto scroll-pane -mx-1 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 className={headingClass}>
             Batting Figures
             {allBatterRows.length > 0 && (
@@ -291,7 +306,7 @@ export function MatchScorecardStats({
           )}
         </div>
 
-        <table className="w-full text-left border-collapse">
+        <table className="w-full min-w-[420px] text-left border-collapse">
           <thead>
             <tr className={thRowClass}>
               <th className="py-2 pr-4 font-medium">Batter</th>
@@ -362,8 +377,8 @@ export function MatchScorecardStats({
       </div>
 
       {/* Bowling Figures (only bowlers who actually bowled) */}
-      <div className="overflow-x-auto">
-        <div className="flex items-center justify-between gap-3 mb-3">
+      <div className="overflow-x-auto scroll-pane -mx-1 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 className={headingClass}>
             Bowling Figures
             {allBowlerRows.length > 0 && (
@@ -385,7 +400,7 @@ export function MatchScorecardStats({
           )}
         </div>
 
-        <table className="w-full text-left border-collapse">
+        <table className="w-full min-w-[420px] text-left border-collapse">
           <thead>
             <tr className={thRowClass}>
               <th className="py-2 pr-4 font-medium">Bowler</th>
@@ -506,7 +521,7 @@ export function TeamWiseLeagueStats({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-[#EEF2EF] rounded-md w-fit max-w-full overflow-x-auto">
+      <div className="flex items-center gap-1 p-1 bg-[#EEF2EF] rounded-md w-full sm:w-fit max-w-full overflow-x-auto no-scrollbar">
         <button
           type="button"
           onClick={() => {

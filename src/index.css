@@ -38,11 +38,24 @@
     font-family: var(--font-display);
     text-wrap: balance;
   }
+
+  button, a, select, input, textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
 }
 
 .scroll-pane {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .tabular-nums {

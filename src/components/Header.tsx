@@ -38,7 +38,7 @@ export function Header({
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="font-display text-lg sm:text-2xl font-bold tracking-tight text-[#141E1A] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#124E36]"
+          className="font-display text-base sm:text-2xl font-bold tracking-tight text-[#141E1A] whitespace-nowrap truncate min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#124E36]"
         >
           Mothawada Premier League
         </button>
