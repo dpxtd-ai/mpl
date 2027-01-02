@@ -565,10 +565,18 @@ export function TeamManagerDrawer({
     setBusy(true);
     setFeedback(null);
     try {
-      const pts = Math.max(0, Math.round(Number(newTeamPoints) || 10000));
-      const code = (newTeamCode.trim() || newTeamName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4))
+      const parsedPts = Number(newTeamPoints);
+      const pts =
+        newTeamPoints.trim() === '' || !Number.isFinite(parsedPts)
+          ? 10000
+          : Math.max(0, Math.round(parsedPts));
+      const rawCode = (
+        newTeamCode.trim() || newTeamName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4)
+      )
         .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
         .slice(0, 6);
+      const code = rawCode.length >= 2 ? rawCode : rawCode.length === 1 ? `${rawCode}X` : 'TM';
       const team: Team = {
         id: teamId,
         name: newTeamName.trim(),
@@ -601,10 +609,15 @@ export function TeamManagerDrawer({
       const original = teams.find((t) => t.id === editingTeam.id);
       const spent = original ? Math.max(0, original.totalPoints - original.remainingPoints) : 0;
       const newTotal = Math.max(spent, Math.round(editingTeam.totalPoints || 0));
+      const rawEditCode = editingTeam.shortCode
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 6);
       await saveTeam({
         ...editingTeam,
         name: editingTeam.name.trim(),
-        shortCode: editingTeam.shortCode.trim().toUpperCase().slice(0, 6) || 'TM',
+        shortCode: rawEditCode.length >= 2 ? rawEditCode : rawEditCode.length === 1 ? `${rawEditCode}X` : 'TM',
         ownerName: editingTeam.ownerName.trim() || 'Team Owner',
         totalPoints: newTotal,
         remainingPoints: Math.max(0, newTotal - spent),
@@ -980,6 +993,15 @@ export function TeamManagerDrawer({
       ? 'Admin'
       : chosenStaff?.displayName || chosenEmail;
 
+    if (
+      tossStriker.trim() &&
+      tossNonStriker.trim() &&
+      tossStriker.trim().toLowerCase() === tossNonStriker.trim().toLowerCase()
+    ) {
+      showNotice('err', 'Opening Striker and Non-Striker must be two different players.');
+      return;
+    }
+
     const winnerIsA = tossWinnerId === tossFixture.teamAId;
     const winnerName = winnerIsA ? tossFixture.teamAName : tossFixture.teamBName;
     const battingIsA =
@@ -1044,6 +1066,7 @@ export function TeamManagerDrawer({
 
   const isWaitingForNewBatter = (state: LiveScore): boolean =>
     state.status !== 'completed' &&
+    state.status !== 'innings-break' &&
     (!state.strikerName.trim() || !state.nonStrikerName.trim());
 
   const getOutBatterNames = (state: LiveScore): string[] => {
@@ -1635,6 +1658,10 @@ export function TeamManagerDrawer({
       showNotice('err', 'Please select both Striker and Non-Striker names before saving.');
       return;
     }
+    if (s.toLowerCase() === ns.toLowerCase()) {
+      showNotice('err', 'Striker and Non-Striker must be two different players.');
+      return;
+    }
     const prevOverBowler = getPrevOverBowler(draftLive);
     if (
       isWaitingForNewOverBowler(draftLive) &&
@@ -1680,10 +1707,13 @@ export function TeamManagerDrawer({
       );
       return;
     }
+    const resumingFromBreak = draftLive.status === 'innings-break' && Boolean(s && ns && bw);
     const updated: LiveScore = {
       ...draftLive,
-      status:
-        draftLive.status === 'innings-break' && s && ns && bw ? 'live' : draftLive.status,
+      status: resumingFromBreak ? 'live' : draftLive.status,
+      statusNote: resumingFromBreak
+        ? `${draftLive.battingTeam} ${draftLive.runs}/${draftLive.wickets} (${formatOvers(draftLive.legalBalls)}/${draftLive.oversLimit} ov)${draftLive.target > 0 ? ` · Target ${draftLive.target}` : ''}`.slice(0, 180)
+        : draftLive.statusNote,
       strikerName: s,
       strikerRuns: sRow?.runs ?? 0,
       strikerBalls: sRow?.balls ?? 0,

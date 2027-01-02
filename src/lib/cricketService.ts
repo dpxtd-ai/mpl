@@ -2538,7 +2538,7 @@ export async function saveAuctionArchiveSnapshot(
 
   try {
     await setDoc(doc(db, 'auctionArchives', archiveId), {
-      leagueName: clip(leagueNameRaw || DEFAULT_TEAM_PROFILE.name, 100),
+      leagueName: clipMin(leagueNameRaw, 1, DEFAULT_TEAM_PROFILE.name, 100),
       monthYear: clip(monthYearRaw, 40),
       format,
       archivedAtIso: now.toISOString(),
