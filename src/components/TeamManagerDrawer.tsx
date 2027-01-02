@@ -36,8 +36,10 @@ import {
   saveMatchFixture,
   savePlayer,
   saveTeam,
+  subscribeMatchDeliveries,
   updateLiveScoreScoring,
 } from '../lib/cricketService';
+import { DEFAULT_LIVE_SCORE } from '../data/seedData';
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../lib/firebase';
 import { ExcelImportHistoryTab } from './ExcelImportHistoryTab';
 import { HomePageManagerTab } from './HomePageManagerTab';
@@ -81,8 +83,7 @@ interface TeamManagerDrawerProps {
   homeSlides: HomeSlide[];
   auctionArchives: AuctionArchive[];
   teams: Team[];
-  live: LiveScore;
-  deliveries: MatchDelivery[];
+  liveScores: LiveScore[];
   players: Player[];
   matches: MatchFixture[];
   isLiveSynced: boolean;
@@ -195,8 +196,7 @@ export function TeamManagerDrawer({
   homeSlides,
   auctionArchives,
   teams,
-  live,
-  deliveries,
+  liveScores,
   players,
   matches,
   isLiveSynced,
@@ -237,8 +237,10 @@ export function TeamManagerDrawer({
   const [newStatus, setNewStatus] = useState<MatchStatus>('upcoming');
 
   // Scorer state
+  const [selectedScorerMatchId, setSelectedScorerMatchId] = useState('');
+  const [deliveries, setDeliveries] = useState<MatchDelivery[]>([]);
   const [commentaryInput, setCommentaryInput] = useState('');
-  const [draftLive, setDraftLive] = useState<LiveScore>(live);
+  const [draftLive, setDraftLive] = useState<LiveScore>(DEFAULT_LIVE_SCORE);
   const [latestMsgManual, setLatestMsgManual] = useState(false);
   const [confirmResetLive, setConfirmResetLive] = useState(false);
   const [confirmRollback, setConfirmRollback] = useState(false);
@@ -265,6 +267,7 @@ export function TeamManagerDrawer({
   const [tossStriker, setTossStriker] = useState('');
   const [tossNonStriker, setTossNonStriker] = useState('');
   const [tossBowler, setTossBowler] = useState('');
+  const [tossScorerEmail, setTossScorerEmail] = useState('');
 
   // Admin inline edit state
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
@@ -274,6 +277,60 @@ export function TeamManagerDrawer({
   const [editingSaleTeamId, setEditingSaleTeamId] = useState('');
   const [editingSalePoints, setEditingSalePoints] = useState('');
 
+  const isAdmin =
+    Boolean(user) &&
+    user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
+    user?.emailVerified === true;
+
+  const isActiveStaff = Boolean(user) && !isAdmin && Boolean(appUser?.active);
+  const userEmailLower = (user?.email ?? '').trim().toLowerCase();
+
+  const activeLiveScores = useMemo(
+    () => liveScores.filter((s) => s.status === 'live' || s.status === 'innings-break'),
+    [liveScores]
+  );
+
+  // Map each currently assigned staff scorer email -> their active live match (1 staff = 1 live match)
+  const busyScorerMap = useMemo(() => {
+    const map = new Map<string, LiveScore>();
+    for (const s of activeLiveScores) {
+      const email = (s.assignedScorerEmail ?? '').trim().toLowerCase();
+      if (email && email !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+        map.set(email, s);
+      }
+    }
+    return map;
+  }, [activeLiveScores]);
+
+  const eligibleStaffScorers = useMemo(
+    () => appUsers.filter((u) => u.active && u.canScorer),
+    [appUsers]
+  );
+
+  const staffAssignedLive = useMemo(() => {
+    if (isAdmin || !userEmailLower) return null;
+    return (
+      activeLiveScores.find(
+        (s) => (s.assignedScorerEmail ?? '').trim().toLowerCase() === userEmailLower
+      ) ?? null
+    );
+  }, [isAdmin, userEmailLower, activeLiveScores]);
+
+  const live = useMemo<LiveScore>(() => {
+    if (!isAdmin) {
+      return staffAssignedLive ?? DEFAULT_LIVE_SCORE;
+    }
+    if (selectedScorerMatchId) {
+      const found = liveScores.find(
+        (s) => s.activeMatchId === selectedScorerMatchId || s.id === selectedScorerMatchId
+      );
+      if (found) return found;
+    }
+    return activeLiveScores[0] ?? liveScores[0] ?? DEFAULT_LIVE_SCORE;
+  }, [isAdmin, staffAssignedLive, selectedScorerMatchId, liveScores, activeLiveScores]);
+
+  const hasAssignedMatchForStaff = isAdmin || Boolean(staffAssignedLive);
+
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, open]);
@@ -282,6 +339,20 @@ export function TeamManagerDrawer({
     setDraftLive(live);
     setLatestMsgManual(false);
   }, [live]);
+
+  useEffect(() => {
+    if (!open || !hasAssignedMatchForStaff) {
+      setDeliveries([]);
+      return;
+    }
+    const targetMatchId = (live.activeMatchId || '').trim();
+    if (!targetMatchId) {
+      setDeliveries([]);
+      return;
+    }
+    const unsub = subscribeMatchDeliveries(targetMatchId, setDeliveries);
+    return () => unsub();
+  }, [open, hasAssignedMatchForStaff, live.activeMatchId]);
 
 
   const activeTeams = teams.filter((t) => t.active !== false);
@@ -314,12 +385,6 @@ export function TeamManagerDrawer({
     };
   }, [open, onClose]);
 
-  const isAdmin =
-    Boolean(user) &&
-    user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
-    user?.emailVerified === true;
-
-  const isActiveStaff = Boolean(user) && !isAdmin && Boolean(appUser?.active);
   const canTeams = isAdmin || (isActiveStaff && Boolean(appUser?.canTeams));
   const canRegister = isAdmin || (isActiveStaff && Boolean(appUser?.canRegister));
   const canAuction = isAdmin || (isActiveStaff && Boolean(appUser?.canAuction));
@@ -878,11 +943,39 @@ export function TeamManagerDrawer({
     setTossWinnerId(fixture.teamAId);
     setTossDecision('bat');
     syncTossPlayers(fixture, fixture.teamAId, 'bat');
+    const firstFreeStaff = eligibleStaffScorers.find(
+      (u) => !busyScorerMap.has(u.email.toLowerCase())
+    );
+    setTossScorerEmail(
+      firstFreeStaff ? firstFreeStaff.email.toLowerCase() : BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+    );
   };
 
   const handleConfirmStartLive = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAdmin || !tossFixture) return;
+
+    const chosenEmail = tossScorerEmail.trim().toLowerCase();
+    const isSelfAdmin = chosenEmail === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    if (!chosenEmail) {
+      showNotice('err', 'Please select a staff user (or Admin) to score this live match.');
+      return;
+    }
+    if (!isSelfAdmin) {
+      const busyMatch = busyScorerMap.get(chosenEmail);
+      if (busyMatch) {
+        showNotice(
+          'err',
+          `This staff user is already scoring "${busyMatch.matchTitle}". Each staff user can be assigned to one live match at a time.`
+        );
+        return;
+      }
+    }
+    const chosenStaff = eligibleStaffScorers.find((u) => u.email.toLowerCase() === chosenEmail);
+    const assignedScorerName = isSelfAdmin
+      ? 'Admin'
+      : chosenStaff?.displayName || chosenEmail;
+
     const winnerIsA = tossWinnerId === tossFixture.teamAId;
     const winnerName = winnerIsA ? tossFixture.teamAName : tossFixture.teamBName;
     const battingIsA =
@@ -906,12 +999,15 @@ export function TeamManagerDrawer({
         strikerName: tossStriker.trim() || 'Striker',
         nonStrikerName: tossNonStriker.trim() || 'Non-Striker',
         bowlerName: tossBowler.trim() || 'Bowler',
+        assignedScorerEmail: chosenEmail,
+        assignedScorerName,
       });
+      setSelectedScorerMatchId(tossFixture.id);
       setTossFixture(null);
       setTab('scorer');
       showNotice(
         'ok',
-        `${tossFixture.teamAName} vs ${tossFixture.teamBName} is now LIVE! ${tossSummary}.`
+        `${tossFixture.teamAName} vs ${tossFixture.teamBName} is now LIVE! Assigned scorer: ${assignedScorerName}.`
       );
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Failed to start match.');
@@ -2799,9 +2895,12 @@ export function TeamManagerDrawer({
                           </p>
                           <p className="text-xs text-[#4B5B54]">
                             {m.format} · {m.overs} ov · {m.date} · {m.status}
+                            {m.status === 'live' && m.assignedScorerName
+                              ? ` · Scorer: ${m.assignedScorerName}`
+                              : ''}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {m.status === 'upcoming' && isAdmin && (
                             <button
                               type="button"
@@ -2814,15 +2913,26 @@ export function TeamManagerDrawer({
                             </button>
                           )}
                           {m.status === 'live' && canScorer && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => setTab('scorer')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#9E2A2B] text-white rounded-md hover:opacity-90 cursor-pointer whitespace-nowrap"
-                            >
-                              <Radio className="w-3 h-3 animate-pulse" aria-hidden="true" />
-                              Live Now
-                            </button>
+                            isAdmin ||
+                            (m.assignedScorerEmail &&
+                              m.assignedScorerEmail.toLowerCase() === userEmailLower) ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setSelectedScorerMatchId(m.id);
+                                  setTab('scorer');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-[#9E2A2B] text-white rounded-md hover:opacity-90 cursor-pointer whitespace-nowrap"
+                              >
+                                <Radio className="w-3 h-3 animate-pulse" aria-hidden="true" />
+                                Live Now
+                              </button>
+                            ) : (
+                              <span className="text-[11px] font-medium text-[#5B6B64] px-2 py-1 rounded bg-[#EEF2EF] whitespace-nowrap">
+                                Assigned: {m.assignedScorerName || 'Another scorer'}
+                              </span>
+                            )
                           )}
                           {m.status === 'completed' && (
                             <span className="text-xs font-medium text-[#124E36] px-2 py-1">
@@ -3008,7 +3118,55 @@ export function TeamManagerDrawer({
 
           {/* 5. LIVE SCORER */}
           {tab === 'scorer' && canScorer && (
+            !hasAssignedMatchForStaff ? (
+              <div className="p-6 sm:p-8 rounded-lg border border-[#DCE3DE] bg-[#FAFBF9] text-center space-y-2">
+                <Radio className="w-6 h-6 text-[#64756D] mx-auto" aria-hidden="true" />
+                <p className="font-display text-xl font-bold text-[#141E1A]">
+                  No live match assigned to you
+                </p>
+                <p className="text-xs sm:text-sm text-[#4B5B54] max-w-md mx-auto">
+                  Each staff scorer is linked to one live match at a time. Ask the league admin to assign you when starting a match live from the Schedule tab.
+                </p>
+              </div>
+            ) : (
             <div className="space-y-5">
+              {/* Multi-match Switcher (Admin only) or Assigned Lock Badge (Staff) */}
+              {isAdmin && liveScores.length > 0 && (
+                <div className="p-3 rounded-lg border border-[#DCE3DE] bg-[#F6F8F6] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Radio className="w-4 h-4 text-[#124E36] shrink-0" aria-hidden="true" />
+                    <span className="text-xs font-semibold text-[#141E1A] whitespace-nowrap">
+                      Scoring Match ({activeLiveScores.length} live)
+                    </span>
+                  </div>
+                  <select
+                    value={live.activeMatchId || live.id}
+                    onChange={(e) => {
+                      const chosen = e.target.value;
+                      setSelectedScorerMatchId(chosen);
+                      setConfirmResetLive(false);
+                      setConfirmRollback(false);
+                    }}
+                    className="w-full sm:w-auto sm:min-w-[280px] min-h-[38px] px-2.5 py-1.5 text-sm sm:text-xs bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                  >
+                    {liveScores.map((s) => (
+                      <option key={s.id} value={s.activeMatchId || s.id}>
+                        {s.matchTitle} ({s.status === 'completed' ? 'Completed' : s.status === 'innings-break' ? 'Innings Break' : 'Live'})
+                        {s.assignedScorerName ? ` · Scorer: ${s.assignedScorerName}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {!isAdmin && staffAssignedLive && (
+                <div className="px-3.5 py-2.5 rounded-md border border-[#BDD8C9] bg-[#EEF6F2] text-xs font-medium text-[#124E36] flex items-center gap-2">
+                  <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Assigned match: <strong>{staffAssignedLive.matchTitle}</strong> &middot; Only you can update this live score.
+                  </span>
+                </div>
+              )}
+
               {/* Scoreboard Header with Player Photos & Toss */}
               <div className="p-4 sm:p-5 bg-[#0D261C] text-white rounded-md space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
@@ -3744,6 +3902,7 @@ export function TeamManagerDrawer({
                 </div>
               )}
             </div>
+            )
           )}
 
           {/* 6. EXCEL PLAYER IMPORT & ARCHIVE HISTORY (Admin only) */}
@@ -3904,6 +4063,34 @@ export function TeamManagerDrawer({
                   Note: If a team has no auction-sold players yet, all registered players are listed as fallback.
                 </p>
               ) : null}
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-[#EDF1EE]">
+              <label className="block text-xs font-medium text-[#141E1A] space-y-1">
+                <span>Assign Staff Scorer (1 staff = 1 live match)</span>
+                <select
+                  value={tossScorerEmail}
+                  onChange={(e) => setTossScorerEmail(e.target.value)}
+                  className="w-full min-h-[40px] px-2.5 py-2 text-sm bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                >
+                  {eligibleStaffScorers.map((u) => {
+                    const emailKey = u.email.toLowerCase();
+                    const busyWith = busyScorerMap.get(emailKey);
+                    return (
+                      <option key={emailKey} value={emailKey} disabled={Boolean(busyWith)}>
+                        {u.displayName} ({emailKey})
+                        {busyWith ? ` — Busy: ${busyWith.matchTitle}` : ''}
+                      </option>
+                    );
+                  })}
+                  <option value={BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()}>
+                    Admin (Self-score: {BOOTSTRAPPED_ADMIN_EMAIL})
+                  </option>
+                </select>
+              </label>
+              <p className="text-[11px] text-[#5B6B64]">
+                The selected staff user will be tightly locked to this match until it is completed.
+              </p>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">

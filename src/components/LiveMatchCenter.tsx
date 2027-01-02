@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, Clock, MapPin, Shield, Trophy } from 'lucide-react';
+import { Activity, ArrowLeft, Clock, MapPin, Shield, Trophy } from 'lucide-react';
 import {
   calcRequiredRunRate,
   calcRunRate,
@@ -19,6 +19,8 @@ interface LiveMatchCenterProps {
   isLiveSynced: boolean;
   onOpenSchedule: () => void;
   canSchedule?: boolean;
+  onBack?: () => void;
+  backLabel?: string;
 }
 
 type ScoreTab = 'scorecard' | 'commentary' | 'info';
@@ -31,6 +33,8 @@ export function LiveMatchCenter({
   isLiveSynced,
   onOpenSchedule,
   canSchedule = false,
+  onBack,
+  backLabel = 'Back to Schedule',
 }: LiveMatchCenterProps) {
   const [tab, setTab] = useState<ScoreTab>('scorecard');
 
@@ -192,6 +196,18 @@ export function LiveMatchCenter({
   return (
     <section id="live" className="bg-[#0D261C] text-[#F4F7F5] border-b border-[#193B2C]">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-12 lg:py-14">
+        {onBack && (
+          <div className="mb-5">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-2 min-h-[38px] px-3.5 py-2 text-xs font-medium text-[#E5EDE8] bg-[#091B14] border border-white/20 rounded-md hover:bg-[#124E36] hover:border-[#124E36] hover:text-white transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{backLabel}</span>
+            </button>
+          </div>
+        )}
         {/* Header Row: Match Title, Toss, Team-wise Tabs (left) & View Tabs (right) */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 pb-6 border-b border-white/12">
           <div className="space-y-3 min-w-0">

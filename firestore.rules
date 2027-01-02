@@ -107,6 +107,14 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/appUsers/$(request.auth.token.email.lower())).data.canScorer == true);
     }
 
+    function isAssignedScorer(data) {
+      return isVerifiedEmailUser()
+        && ('assignedScorerEmail' in data)
+        && data.assignedScorerEmail is string
+        && data.assignedScorerEmail.size() > 0
+        && data.assignedScorerEmail.lower() == authEmailLower();
+    }
+
     function isShortString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -246,7 +254,7 @@ service cloud.firestore {
         'teamAId', 'teamAName', 'teamAShort', 'teamBId', 'teamBName', 'teamBShort',
         'format', 'overs', 'date', 'time', 'venue', 'status', 'series',
         'teamAScore', 'teamBScore', 'resultSummary', 'tossSummary',
-        'playerOfMatch', 'sortOrder', 'isPublic', 'updatedBy', 'updatedAt'
+        'playerOfMatch', 'assignedScorerEmail', 'assignedScorerName', 'sortOrder', 'isPublic', 'updatedBy', 'updatedAt'
       ])
       && isShortString(data.teamAId, 0, 128)
       && isShortString(data.teamAName, 2, 80)
@@ -266,6 +274,8 @@ service cloud.firestore {
       && isShortString(data.resultSummary, 0, 200)
       && isShortString(data.tossSummary, 0, 160)
       && isShortString(data.playerOfMatch, 0, 80)
+      && (!('assignedScorerEmail' in data) || isShortString(data.assignedScorerEmail, 0, 120))
+      && (!('assignedScorerName' in data) || isShortString(data.assignedScorerName, 0, 80))
       && isNumberInRange(data.sortOrder, 0, 10000)
       && data.isPublic is bool
       && isShortString(data.updatedBy, 1, 128)
@@ -295,6 +305,7 @@ service cloud.firestore {
         'nonStrikerName', 'nonStrikerRuns', 'nonStrikerBalls', 'nonStrikerFours', 'nonStrikerSixes',
         'bowlerName', 'bowlerLegalBalls', 'bowlerMaidens', 'bowlerRuns', 'bowlerWickets',
         'recentBalls', 'lastCommentary', 'commentaryLog',
+        'assignedScorerEmail', 'assignedScorerName',
         'isPublic', 'updatedBy', 'updatedAt'
       ])
       && (!('activeMatchId' in data) || isShortString(data.activeMatchId, 0, 128))
@@ -305,6 +316,8 @@ service cloud.firestore {
       && data.status in ['upcoming', 'live', 'innings-break', 'stumps', 'completed']
       && isShortString(data.statusNote, 0, 180)
       && (!('tossSummary' in data) || isShortString(data.tossSummary, 0, 160))
+      && (!('assignedScorerEmail' in data) || isShortString(data.assignedScorerEmail, 0, 120))
+      && (!('assignedScorerName' in data) || isShortString(data.assignedScorerName, 0, 80))
       && isShortString(data.battingTeam, 2, 50)
       && isShortString(data.battingShort, 2, 6)
       && isShortString(data.bowlingTeam, 2, 50)
@@ -536,6 +549,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (canManageScorer()
+            && isAssignedScorer(existing())
             && existing().status == 'live'
             && incoming().status == 'completed'
             && incoming().teamAId == existing().teamAId
@@ -551,7 +565,9 @@ service cloud.firestore {
             && incoming().venue == existing().venue
             && incoming().series == existing().series
             && incoming().sortOrder == existing().sortOrder
-            && incoming().isPublic == existing().isPublic)
+            && incoming().isPublic == existing().isPublic
+            && (!('assignedScorerEmail' in existing()) || incoming().assignedScorerEmail == existing().assignedScorerEmail)
+            && (!('assignedScorerName' in existing()) || incoming().assignedScorerName == existing().assignedScorerName))
         );
       allow delete: if isValidId(matchId) && isAdmin();
     }
@@ -563,15 +579,18 @@ service cloud.firestore {
         (resource == null && canManageScorer())
       );
       allow list: if existing().isPublic == true || isAdmin();
-      allow create: if isValidId(matchId) && isValidLiveScore(incoming()) && canManageScorer();
+      allow create: if isValidId(matchId) && isValidLiveScore(incoming()) && isAdmin();
       allow update: if isValidId(matchId)
         && isValidLiveScore(incoming())
         && (
           isAdmin() ||
           (canManageScorer()
+            && isAssignedScorer(existing())
             && incoming().format == existing().format
             && incoming().oversLimit == existing().oversLimit
             && incoming().isPublic == existing().isPublic
+            && (!('assignedScorerEmail' in existing()) || incoming().assignedScorerEmail == existing().assignedScorerEmail)
+            && (!('assignedScorerName' in existing()) || incoming().assignedScorerName == existing().assignedScorerName)
             && (
               (incoming().inningsNumber == existing().inningsNumber
                 && incoming().runs >= existing().runs
@@ -661,7 +680,14 @@ service cloud.firestore {
     match /matchDeliveries/{deliveryId} {
       allow get: if isValidId(deliveryId) && (existing().isPublic == true || isAdmin());
       allow list: if existing().isPublic == true || isAdmin();
-      allow create: if isValidId(deliveryId) && isValidMatchDelivery(incoming()) && canManageScorer();
+      allow create: if isValidId(deliveryId)
+        && isValidMatchDelivery(incoming())
+        && (
+          isAdmin() ||
+          (canManageScorer()
+            && exists(/databases/$(database)/documents/liveScore/$(incoming().matchId))
+            && isAssignedScorer(get(/databases/$(database)/documents/liveScore/$(incoming().matchId)).data))
+        );
       allow update: if isValidId(deliveryId) && isAdmin() && isValidMatchDelivery(incoming());
       allow delete: if isValidId(deliveryId) && isAdmin();
     }

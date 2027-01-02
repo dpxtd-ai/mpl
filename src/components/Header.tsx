@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { LogOut, Menu, X } from 'lucide-react';
 
-export type AppView = 'home' | 'teams' | 'players' | 'schedule' | 'live';
+export type AppView = 'home' | 'teams' | 'players' | 'schedule';
 
 interface HeaderProps {
   activeView: AppView;
@@ -15,7 +15,6 @@ const NAV_LINKS: Array<{ label: string; view: AppView }> = [
   { label: 'Teams', view: 'teams' },
   { label: 'Players', view: 'players' },
   { label: 'Schedule', view: 'schedule' },
-  { label: 'Live', view: 'live' },
 ];
 
 export function Header({

@@ -747,6 +747,8 @@ export function subscribeMatches(
             resultSummary: fixSpelling(String(raw.resultSummary ?? '')),
             tossSummary: fixSpelling(String(raw.tossSummary ?? '')),
             playerOfMatch: String(raw.playerOfMatch ?? ''),
+            assignedScorerEmail: String(raw.assignedScorerEmail ?? ''),
+            assignedScorerName: String(raw.assignedScorerName ?? ''),
             sortOrder: Number(raw.sortOrder ?? 99),
             isPublic: Boolean(raw.isPublic ?? true),
           };
@@ -765,67 +767,68 @@ export function subscribeMatches(
   );
 }
 
-export function subscribeLiveScore(
-  onData: (score: LiveScore | null) => void,
+function mapLiveScoreDoc(id: string, raw: Record<string, unknown>): LiveScore {
+  const rawFormat = raw.format === 'Underarm' ? 'Underarm' : 'Overarm';
+  return {
+    id,
+    activeMatchId: String(raw.activeMatchId ?? ''),
+    matchTitle: fixSpelling(String(raw.matchTitle ?? '')),
+    series: fixSpelling(String(raw.series ?? '')),
+    format: rawFormat,
+    venue: fixSpelling(String(raw.venue ?? '')),
+    status: (raw.status as LiveScore['status']) ?? 'upcoming',
+    statusNote: fixSpelling(String(raw.statusNote ?? '')),
+    tossSummary: fixSpelling(String(raw.tossSummary ?? '')),
+    battingTeam: String(raw.battingTeam ?? 'TBD'),
+    battingShort: String(raw.battingShort ?? 'TBD'),
+    bowlingTeam: String(raw.bowlingTeam ?? 'TBD'),
+    bowlingShort: String(raw.bowlingShort ?? 'TBD'),
+    runs: Number(raw.runs ?? 0),
+    wickets: Number(raw.wickets ?? 0),
+    legalBalls: Number(raw.legalBalls ?? 0),
+    oversLimit: Number(raw.oversLimit ?? 6),
+    target: Number(raw.target ?? 0),
+    inningsNumber: Number(raw.inningsNumber ?? 1),
+    firstInningsSummary: String(raw.firstInningsSummary ?? ''),
+    strikerName: String(raw.strikerName ?? ''),
+    strikerRuns: Number(raw.strikerRuns ?? 0),
+    strikerBalls: Number(raw.strikerBalls ?? 0),
+    strikerFours: Number(raw.strikerFours ?? 0),
+    strikerSixes: Number(raw.strikerSixes ?? 0),
+    nonStrikerName: String(raw.nonStrikerName ?? ''),
+    nonStrikerRuns: Number(raw.nonStrikerRuns ?? 0),
+    nonStrikerBalls: Number(raw.nonStrikerBalls ?? 0),
+    nonStrikerFours: Number(raw.nonStrikerFours ?? 0),
+    nonStrikerSixes: Number(raw.nonStrikerSixes ?? 0),
+    bowlerName: String(raw.bowlerName ?? ''),
+    bowlerLegalBalls: Number(raw.bowlerLegalBalls ?? 0),
+    bowlerMaidens: Number(raw.bowlerMaidens ?? 0),
+    bowlerRuns: Number(raw.bowlerRuns ?? 0),
+    bowlerWickets: Number(raw.bowlerWickets ?? 0),
+    recentBalls: Array.isArray(raw.recentBalls)
+      ? raw.recentBalls.slice(0, FIELD_LIMITS.RECENT_BALLS_MAX).map(String)
+      : [],
+    lastCommentary: fixSpelling(String(raw.lastCommentary ?? '')),
+    commentaryLog: Array.isArray(raw.commentaryLog)
+      ? raw.commentaryLog.slice(0, FIELD_LIMITS.COMMENTARY_LOG_MAX).map((c) => fixSpelling(String(c)))
+      : [],
+    assignedScorerEmail: String(raw.assignedScorerEmail ?? '').trim().toLowerCase(),
+    assignedScorerName: String(raw.assignedScorerName ?? '').trim(),
+    isPublic: Boolean(raw.isPublic ?? true),
+  };
+}
+
+export function subscribeAllLiveScores(
+  onData: (scores: LiveScore[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
   const path = 'liveScore';
-  const q = query(collection(db, path), where('isPublic', '==', true), limit(1));
+  const q = query(collection(db, path), where('isPublic', '==', true), limit(50));
   return onSnapshot(
     q,
     (snap) => {
-      if (snap.empty) {
-        onData(null);
-        return;
-      }
-      const d = snap.docs[0];
-      const raw = d.data();
-      const rawFormat = raw.format === 'Underarm' ? 'Underarm' : 'Overarm';
-      onData({
-        id: d.id,
-        activeMatchId: String(raw.activeMatchId ?? ''),
-        matchTitle: fixSpelling(String(raw.matchTitle ?? '')),
-        series: fixSpelling(String(raw.series ?? '')),
-        format: rawFormat,
-        venue: fixSpelling(String(raw.venue ?? '')),
-        status: raw.status ?? 'upcoming',
-        statusNote: fixSpelling(String(raw.statusNote ?? '')),
-        tossSummary: fixSpelling(String(raw.tossSummary ?? '')),
-        battingTeam: String(raw.battingTeam ?? 'TBD'),
-        battingShort: String(raw.battingShort ?? 'TBD'),
-        bowlingTeam: String(raw.bowlingTeam ?? 'TBD'),
-        bowlingShort: String(raw.bowlingShort ?? 'TBD'),
-        runs: Number(raw.runs ?? 0),
-        wickets: Number(raw.wickets ?? 0),
-        legalBalls: Number(raw.legalBalls ?? 0),
-        oversLimit: Number(raw.oversLimit ?? 6),
-        target: Number(raw.target ?? 0),
-        inningsNumber: Number(raw.inningsNumber ?? 1),
-        firstInningsSummary: String(raw.firstInningsSummary ?? ''),
-        strikerName: String(raw.strikerName ?? ''),
-        strikerRuns: Number(raw.strikerRuns ?? 0),
-        strikerBalls: Number(raw.strikerBalls ?? 0),
-        strikerFours: Number(raw.strikerFours ?? 0),
-        strikerSixes: Number(raw.strikerSixes ?? 0),
-        nonStrikerName: String(raw.nonStrikerName ?? ''),
-        nonStrikerRuns: Number(raw.nonStrikerRuns ?? 0),
-        nonStrikerBalls: Number(raw.nonStrikerBalls ?? 0),
-        nonStrikerFours: Number(raw.nonStrikerFours ?? 0),
-        nonStrikerSixes: Number(raw.nonStrikerSixes ?? 0),
-        bowlerName: String(raw.bowlerName ?? ''),
-        bowlerLegalBalls: Number(raw.bowlerLegalBalls ?? 0),
-        bowlerMaidens: Number(raw.bowlerMaidens ?? 0),
-        bowlerRuns: Number(raw.bowlerRuns ?? 0),
-        bowlerWickets: Number(raw.bowlerWickets ?? 0),
-        recentBalls: Array.isArray(raw.recentBalls)
-          ? raw.recentBalls.slice(0, FIELD_LIMITS.RECENT_BALLS_MAX).map(String)
-          : [],
-        lastCommentary: fixSpelling(String(raw.lastCommentary ?? '')),
-        commentaryLog: Array.isArray(raw.commentaryLog)
-          ? raw.commentaryLog.slice(0, FIELD_LIMITS.COMMENTARY_LOG_MAX).map((c) => fixSpelling(String(c)))
-          : [],
-        isPublic: Boolean(raw.isPublic ?? true),
-      });
+      const list = snap.docs.map((d) => mapLiveScoreDoc(d.id, d.data() as Record<string, unknown>));
+      onData(list);
     },
     (error) => {
       if (onError) onError(error);
@@ -836,6 +839,105 @@ export function subscribeLiveScore(
       }
     }
   );
+}
+
+export function subscribeLiveScore(
+  onData: (score: LiveScore | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return subscribeAllLiveScores((list) => {
+    const active = list.find((s) => s.status === 'live' || s.status === 'innings-break') ?? list[0] ?? null;
+    onData(active);
+  }, onError);
+}
+
+/**
+ * Builds a LiveScore view model directly from a MatchFixture and its recorded deliveries
+ * so older completed matches without a dedicated liveScore/{matchId} doc open identically
+ * in LiveMatchCenter.
+ */
+export function buildFallbackLiveScoreFromFixture(
+  fixture: MatchFixture,
+  deliveries: MatchDelivery[]
+): LiveScore {
+  const hasInn2 = deliveries.some((d) => (d.inningsNumber || 1) === 2);
+  const inn1 = deliveries.filter((d) => (d.inningsNumber || 1) === 1);
+  const inn2 = deliveries.filter((d) => (d.inningsNumber || 1) === 2);
+  const tossLower = (fixture.tossSummary || '').toLowerCase();
+  const teamALower = fixture.teamAName.toLowerCase();
+  const teamBLower = fixture.teamBName.toLowerCase();
+
+  let batFirstIsA = true;
+  if (tossLower.includes(teamBLower)) {
+    batFirstIsA = tossLower.includes('bowl');
+  } else if (tossLower.includes(teamALower)) {
+    batFirstIsA = !tossLower.includes('bowl');
+  }
+
+  const team1Name = batFirstIsA ? fixture.teamAName : fixture.teamBName;
+  const team1Short = batFirstIsA ? fixture.teamAShort : fixture.teamBShort;
+  const team2Name = batFirstIsA ? fixture.teamBName : fixture.teamAName;
+  const team2Short = batFirstIsA ? fixture.teamBShort : fixture.teamAShort;
+
+  const inn1Runs = inn1.reduce((s, d) => s + Math.max(0, Number(d.runsAdded) || 0), 0);
+  const inn1Wkts = Math.min(10, inn1.filter((d) => d.wicketType !== 'none').length);
+  const inn1Balls = inn1.filter((d) => d.isLegal).length;
+
+  const activeInn = hasInn2 ? 2 : 1;
+  const activeList = activeInn === 2 ? inn2 : inn1;
+  const runs = activeList.reduce((s, d) => s + Math.max(0, Number(d.runsAdded) || 0), 0);
+  const wickets = Math.min(10, activeList.filter((d) => d.wicketType !== 'none').length);
+  const legalBalls = activeList.filter((d) => d.isLegal).length;
+
+  return {
+    id: fixture.id,
+    activeMatchId: fixture.id,
+    matchTitle: `${fixture.teamAName} vs ${fixture.teamBName}`,
+    series: fixture.series,
+    format: fixture.format,
+    venue: fixture.venue,
+    status: fixture.status === 'completed' ? 'completed' : fixture.status === 'live' ? 'live' : 'upcoming',
+    statusNote: fixture.resultSummary || `${fixture.teamAName} vs ${fixture.teamBName}`,
+    tossSummary: fixture.tossSummary || '',
+    battingTeam: activeInn === 2 ? team2Name : team1Name,
+    battingShort: activeInn === 2 ? team2Short : team1Short,
+    bowlingTeam: activeInn === 2 ? team1Name : team2Name,
+    bowlingShort: activeInn === 2 ? team1Short : team2Short,
+    runs,
+    wickets,
+    legalBalls,
+    oversLimit: fixture.overs,
+    target: hasInn2 ? inn1Runs + 1 : 0,
+    inningsNumber: activeInn,
+    firstInningsSummary: inn1.length > 0 ? `${team1Short} ${inn1Runs}/${inn1Wkts} (${formatOvers(inn1Balls)} ov)` : '',
+    strikerName: '',
+    strikerRuns: 0,
+    strikerBalls: 0,
+    strikerFours: 0,
+    strikerSixes: 0,
+    nonStrikerName: '',
+    nonStrikerRuns: 0,
+    nonStrikerBalls: 0,
+    nonStrikerFours: 0,
+    nonStrikerSixes: 0,
+    bowlerName: '',
+    bowlerLegalBalls: 0,
+    bowlerMaidens: 0,
+    bowlerRuns: 0,
+    bowlerWickets: 0,
+    recentBalls: activeList.slice(-FIELD_LIMITS.RECENT_BALLS_MAX).map((d) => d.outcome),
+    lastCommentary:
+      deliveries.length > 0
+        ? deliveries[deliveries.length - 1].commentary
+        : fixture.resultSummary || '',
+    commentaryLog: activeList
+      .slice(-FIELD_LIMITS.COMMENTARY_LOG_MAX)
+      .reverse()
+      .map((d) => d.commentary),
+    assignedScorerEmail: fixture.assignedScorerEmail || '',
+    assignedScorerName: fixture.assignedScorerName || '',
+    isPublic: true,
+  };
 }
 
 export function subscribeMatchDeliveries(
@@ -1111,6 +1213,8 @@ function buildMatchPayload(fixture: Omit<MatchFixture, 'id'>, uid: string) {
     resultSummary: clip(fixture.resultSummary, FIELD_LIMITS.RESULT_MAX),
     tossSummary: clip(fixture.tossSummary, 160),
     playerOfMatch: clip(fixture.playerOfMatch, FIELD_LIMITS.NAME_MAX),
+    assignedScorerEmail: clip((fixture.assignedScorerEmail || '').toLowerCase(), 120),
+    assignedScorerName: clip(fixture.assignedScorerName || '', FIELD_LIMITS.NAME_MAX),
     sortOrder: clamp(Math.round(fixture.sortOrder), 0, 10000),
     isPublic: true,
     updatedBy: uid,
@@ -1128,6 +1232,8 @@ function buildLiveScorePayload(live: Omit<LiveScore, 'id'>, uid: string) {
     status: live.status,
     statusNote: clip(live.statusNote, 180),
     tossSummary: clip(live.tossSummary || '', 160),
+    assignedScorerEmail: clip((live.assignedScorerEmail || '').toLowerCase(), 120),
+    assignedScorerName: clip(live.assignedScorerName || '', FIELD_LIMITS.NAME_MAX),
     battingTeam: clip(live.battingTeam || 'TBD', 50),
     battingShort: clip((live.battingShort || 'TBD').toUpperCase(), FIELD_LIMITS.SHORT_MAX),
     bowlingTeam: clip(live.bowlingTeam || 'TBD', 50),
@@ -1477,7 +1583,7 @@ async function collectScorerDenyDiag(docId: string, live: LiveScore): Promise<st
         'recentBalls', 'lastCommentary', 'commentaryLog',
         'isPublic', 'updatedBy', 'updatedAt',
       ];
-      const allowed = new Set([...reqKeys, 'activeMatchId', 'tossSummary']);
+      const allowed = new Set([...reqKeys, 'activeMatchId', 'tossSummary', 'assignedScorerEmail', 'assignedScorerName']);
       const missing = reqKeys.filter((k) => !(k in merged));
       const extra = Object.keys(merged).filter((k) => !allowed.has(k));
       if (missing.length) issues.push(`miss=${missing.join('+')}`);
@@ -1652,6 +1758,8 @@ export interface StartLiveOptions {
   strikerName: string;
   nonStrikerName: string;
   bowlerName: string;
+  assignedScorerEmail?: string;
+  assignedScorerName?: string;
 }
 
 export async function activateMatchLive(
@@ -1659,6 +1767,7 @@ export async function activateMatchLive(
   opts?: StartLiveOptions
 ): Promise<void> {
   const uid = requireUid();
+  const docId = sanitizeId(fixture.id);
   const tossSummary = opts?.tossSummary || fixture.tossSummary || 'Toss completed';
   const battingTeam = opts?.battingTeam || fixture.teamAName;
   const battingShort = opts?.battingShort || fixture.teamAShort;
@@ -1667,15 +1776,26 @@ export async function activateMatchLive(
   const strikerName = opts?.strikerName?.trim() || 'Striker';
   const nonStrikerName = opts?.nonStrikerName?.trim() || 'Non-Striker';
   const bowlerName = opts?.bowlerName?.trim() || 'Bowler';
+  const assignedScorerEmail = clip((opts?.assignedScorerEmail || '').toLowerCase(), 120);
+  const assignedScorerName = clip(opts?.assignedScorerName || '', FIELD_LIMITS.NAME_MAX);
 
   try {
     const batch = writeBatch(db);
     batch.set(
       doc(db, 'matches', fixture.id),
-      buildMatchPayload({ ...fixture, status: 'live', tossSummary }, uid)
+      buildMatchPayload(
+        {
+          ...fixture,
+          status: 'live',
+          tossSummary,
+          assignedScorerEmail,
+          assignedScorerName,
+        },
+        uid
+      )
     );
     batch.set(
-      doc(db, 'liveScore', 'current'),
+      doc(db, 'liveScore', docId),
       buildLiveScorePayload(
         {
           ...DEFAULT_LIVE_SCORE,
@@ -1695,6 +1815,8 @@ export async function activateMatchLive(
           strikerName,
           nonStrikerName,
           bowlerName,
+          assignedScorerEmail,
+          assignedScorerName,
           lastCommentary: `Match started! ${tossSummary}. Openers: ${strikerName} & ${nonStrikerName}. First over by ${bowlerName}.`,
           commentaryLog: [
             `0.0 — Match started: ${fixture.teamAName} vs ${fixture.teamBName} (${fixture.format}, ${fixture.overs} ov). ${tossSummary}.`,
@@ -1905,14 +2027,22 @@ export async function completeMatchAndSyncStats(
             tossSummary: live.tossSummary || fixture.tossSummary,
             resultSummary,
             playerOfMatch: motm,
+            assignedScorerEmail: fixture.assignedScorerEmail || live.assignedScorerEmail || '',
+            assignedScorerName: fixture.assignedScorerName || live.assignedScorerName || '',
           },
           uid
         )
       );
       batch.set(
-        doc(db, 'liveScore', 'current'),
+        doc(db, 'liveScore', sanitizeId(live.id || fixture.id)),
         buildLiveScorePayload(
-          { ...live, status: 'completed', statusNote: completedStatusNote },
+          {
+            ...live,
+            status: 'completed',
+            statusNote: completedStatusNote,
+            assignedScorerEmail: live.assignedScorerEmail || fixture.assignedScorerEmail || '',
+            assignedScorerName: live.assignedScorerName || fixture.assignedScorerName || '',
+          },
           uid
         )
       );
@@ -2100,7 +2230,10 @@ export async function rollbackLastDelivery(
   try {
     const batch = writeBatch(db);
     batch.delete(doc(db, 'matchDeliveries', removedDelivery.id));
-    batch.set(doc(db, 'liveScore', sanitizeId(currentLive.id || 'current')), buildLiveScorePayload(nextLive, uid));
+    batch.set(
+      doc(db, 'liveScore', sanitizeId(currentLive.id || fixture?.id || 'current')),
+      buildLiveScorePayload(nextLive, uid)
+    );
     if (fixture && reopenedMatch) {
       batch.set(
         doc(db, 'matches', fixture.id),

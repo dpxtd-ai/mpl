@@ -111,6 +111,8 @@ export interface MatchFixture {
   resultSummary: string;
   tossSummary: string;
   playerOfMatch: string;
+  assignedScorerEmail?: string;
+  assignedScorerName?: string;
   sortOrder: number;
   isPublic: boolean;
 }
@@ -154,6 +156,8 @@ export interface LiveScore {
   recentBalls: string[];
   lastCommentary: string;
   commentaryLog: string[];
+  assignedScorerEmail?: string;
+  assignedScorerName?: string;
   isPublic: boolean;
 }
 

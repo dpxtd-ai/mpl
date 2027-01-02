@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AboutDeveloperModal } from './components/AboutDeveloperModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Header, type AppView } from './components/Header';
-import { LiveMatchCenter } from './components/LiveMatchCenter';
 import { LiveTicker } from './components/LiveTicker';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlayerDrawer } from './components/PlayerDrawer';
@@ -21,10 +20,9 @@ import {
   DEFAULT_TEAMS,
 } from './data/seedData';
 import {
+  subscribeAllLiveScores,
   subscribeAuctionArchives,
   subscribeHomeSlides,
-  subscribeLiveScore,
-  subscribeMatchDeliveries,
   subscribeMatches,
   subscribePlayers,
   subscribeTeamProfile,
@@ -37,18 +35,18 @@ import type {
   AuctionArchive,
   HomeSlide,
   LiveScore,
-  MatchDelivery,
   MatchFixture,
   Player,
   Team,
   TeamProfile,
 } from './types/cricket';
 
-const VALID_VIEWS: AppView[] = ['home', 'teams', 'players', 'schedule', 'live'];
+const VALID_VIEWS: AppView[] = ['home', 'teams', 'players', 'schedule'];
 
 function viewFromHash(): AppView {
   const raw = window.location.hash.replace(/^#/, '').toLowerCase();
   if (raw === 'squad') return 'players';
+  if (raw === 'live') return 'schedule';
   if (VALID_VIEWS.includes(raw as AppView)) return raw as AppView;
   return 'home';
 }
@@ -63,8 +61,7 @@ function CricketApp() {
   const [teams, setTeams] = useState<Team[]>(DEFAULT_TEAMS);
   const [players, setPlayers] = useState<Player[]>(DEFAULT_PLAYERS);
   const [matches, setMatches] = useState<MatchFixture[]>(DEFAULT_MATCHES);
-  const [liveScore, setLiveScore] = useState<LiveScore>(DEFAULT_LIVE_SCORE);
-  const [liveDeliveries, setLiveDeliveries] = useState<MatchDelivery[]>([]);
+  const [liveScores, setLiveScores] = useState<LiveScore[]>([]);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
 
   const [activeView, setActiveView] = useState<AppView>(() => viewFromHash());
@@ -102,11 +99,9 @@ function CricketApp() {
       setMatches(list);
     });
 
-    const unsubLive = subscribeLiveScore((score) => {
-      if (score) {
-        setLiveScore(score);
-        setIsLiveSynced(true);
-      }
+    const unsubLive = subscribeAllLiveScores((list) => {
+      setLiveScores(list);
+      if (list.length > 0) setIsLiveSynced(true);
     });
 
     const unsubSlides = subscribeHomeSlides((list) => {
@@ -163,15 +158,14 @@ function CricketApp() {
     return () => unsubOwn();
   }, [user]);
 
-  useEffect(() => {
-    const matchId = liveScore.activeMatchId || '';
-    if (!matchId) {
-      setLiveDeliveries([]);
-      return;
-    }
-    const unsub = subscribeMatchDeliveries(matchId, setLiveDeliveries);
-    return () => unsub();
-  }, [liveScore.activeMatchId]);
+  const primaryLiveScore = useMemo(() => {
+    return (
+      liveScores.find((s) => s.status === 'live') ??
+      liveScores.find((s) => s.status === 'innings-break') ??
+      liveScores[0] ??
+      DEFAULT_LIVE_SCORE
+    );
+  }, [liveScores]);
 
   const activeSelectedPlayer = selectedPlayer
     ? players.find((p) => p.id === selectedPlayer.id) ?? selectedPlayer
@@ -211,7 +205,7 @@ function CricketApp() {
         isSignedIn={Boolean(user)}
         onSignOut={() => void handleSignOut()}
       />
-      <LiveTicker live={liveScore} matches={matches} teams={teams} />
+      <LiveTicker live={primaryLiveScore} matches={matches} teams={teams} />
 
       <main className="flex-1 w-full">
         {activeView === 'home' && <TeamHero profile={profile} slides={homeSlides} />}
@@ -236,19 +230,10 @@ function CricketApp() {
         {activeView === 'schedule' && (
           <ScheduleSection
             matches={matches}
+            liveScores={liveScores}
             players={players}
-            onOpenScheduleManager={() => openManager('schedule')}
-            canSchedule={canSchedule}
-          />
-        )}
-        {activeView === 'live' && (
-          <LiveMatchCenter
-            live={liveScore}
-            players={players}
-            deliveries={liveDeliveries}
-            matches={matches}
             isLiveSynced={isLiveSynced}
-            onOpenSchedule={() => openManager('schedule')}
+            onOpenScheduleManager={() => openManager('schedule')}
             canSchedule={canSchedule}
           />
         )}
@@ -271,8 +256,7 @@ function CricketApp() {
         homeSlides={homeSlides}
         auctionArchives={auctionArchives}
         teams={teams}
-        live={liveScore}
-        deliveries={liveDeliveries}
+        liveScores={liveScores}
         players={players}
         matches={matches}
         isLiveSynced={isLiveSynced}
