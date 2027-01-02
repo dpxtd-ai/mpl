@@ -27,7 +27,8 @@ service cloud.firestore {
     function isBootstrappedAdmin() {
       return isSignedIn()
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'ygyan0804@gmail.com'
+        && (request.auth.token.email == 'ygyan0804@gmail.com'
+            || request.auth.token.email.lower() == 'ygyan0804@gmail.com')
         && request.auth.token.email_verified == true;
     }
 
@@ -577,7 +578,29 @@ service cloud.firestore {
             && incoming().sortOrder == existing().sortOrder
             && incoming().isPublic == existing().isPublic
             && (!('assignedScorerEmail' in existing()) || !(existing().assignedScorerEmail is string) || incoming().assignedScorerEmail.lower() == existing().assignedScorerEmail.lower())
-            && (!('assignedScorerName' in existing()) || !(existing().assignedScorerName is string) || incoming().assignedScorerName == existing().assignedScorerName))
+            && (!('assignedScorerName' in existing()) || !(existing().assignedScorerName is string) || incoming().assignedScorerName == existing().assignedScorerName)) ||
+          (canManageScorer()
+            && existing().status == 'upcoming'
+            && incoming().status == 'live'
+            && isAssignedScorer(incoming())
+            && incoming().teamAId == existing().teamAId
+            && incoming().teamBId == existing().teamBId
+            && incoming().teamAName == existing().teamAName
+            && incoming().teamBName == existing().teamBName
+            && incoming().teamAShort.upper() == existing().teamAShort.upper()
+            && incoming().teamBShort.upper() == existing().teamBShort.upper()
+            && incoming().format == existing().format
+            && incoming().overs == existing().overs
+            && incoming().date == existing().date
+            && incoming().time == existing().time
+            && incoming().venue == existing().venue
+            && incoming().series == existing().series
+            && incoming().sortOrder == existing().sortOrder
+            && incoming().isPublic == existing().isPublic
+            && (!('teamAScore' in existing()) || incoming().teamAScore == existing().teamAScore)
+            && (!('teamBScore' in existing()) || incoming().teamBScore == existing().teamBScore)
+            && (!('resultSummary' in existing()) || incoming().resultSummary == existing().resultSummary)
+            && (!('playerOfMatch' in existing()) || incoming().playerOfMatch == existing().playerOfMatch))
         );
       allow delete: if isValidId(matchId) && isAdmin();
     }
@@ -589,7 +612,19 @@ service cloud.firestore {
         (resource == null && canManageScorer())
       );
       allow list: if existing().isPublic == true || isAdmin();
-      allow create: if isValidId(matchId) && isValidLiveScore(incoming()) && isAdmin();
+      allow create: if isValidId(matchId) && isValidLiveScore(incoming()) && (
+        isAdmin() ||
+        (canManageScorer()
+          && incoming().activeMatchId == matchId
+          && incoming().status == 'live'
+          && incoming().runs == 0
+          && incoming().wickets == 0
+          && incoming().legalBalls == 0
+          && incoming().inningsNumber == 1
+          && incoming().isPublic == true
+          && isAssignedScorer(incoming())
+          && exists(/databases/$(database)/documents/matches/$(matchId)))
+      );
       allow update: if isValidId(matchId)
         && isValidLiveScore(incoming())
         && (
@@ -599,8 +634,14 @@ service cloud.firestore {
             && incoming().format == existing().format
             && incoming().oversLimit == existing().oversLimit
             && incoming().isPublic == existing().isPublic
-            && (!('assignedScorerEmail' in existing()) || !(existing().assignedScorerEmail is string) || incoming().assignedScorerEmail.lower() == existing().assignedScorerEmail.lower())
-            && (!('assignedScorerName' in existing()) || !(existing().assignedScorerName is string) || incoming().assignedScorerName == existing().assignedScorerName)
+            && (
+              (isUnassignedScorer(existing())
+                && (isUnassignedScorer(incoming()) || isAssignedScorer(incoming())))
+              || (
+                (!('assignedScorerEmail' in existing()) || !(existing().assignedScorerEmail is string) || incoming().assignedScorerEmail.lower() == existing().assignedScorerEmail.lower())
+                && (!('assignedScorerName' in existing()) || !(existing().assignedScorerName is string) || incoming().assignedScorerName == existing().assignedScorerName)
+              )
+            )
             && (
               (incoming().inningsNumber == existing().inningsNumber
                 && incoming().runs >= existing().runs

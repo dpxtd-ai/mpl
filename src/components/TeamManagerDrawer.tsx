@@ -269,6 +269,7 @@ export function TeamManagerDrawer({
   const [tossNonStriker, setTossNonStriker] = useState('');
   const [tossBowler, setTossBowler] = useState('');
   const [tossScorerEmail, setTossScorerEmail] = useState('');
+  const [tossError, setTossError] = useState<string | null>(null);
 
   // Admin inline edit state
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
@@ -956,49 +957,62 @@ export function TeamManagerDrawer({
   };
 
   const openTossModal = (fixture: MatchFixture) => {
+    setTossError(null);
     setTossFixture(fixture);
     setTossWinnerId(fixture.teamAId);
     setTossDecision('bat');
     syncTossPlayers(fixture, fixture.teamAId, 'bat');
-    const firstFreeStaff = eligibleStaffScorers.find(
-      (u) => !busyScorerMap.has(u.email.toLowerCase())
-    );
-    setTossScorerEmail(
-      firstFreeStaff ? firstFreeStaff.email.toLowerCase() : BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
-    );
+    if (isAdmin) {
+      const firstFreeStaff = eligibleStaffScorers.find(
+        (u) => !busyScorerMap.has(u.email.toLowerCase())
+      );
+      setTossScorerEmail(
+        firstFreeStaff ? firstFreeStaff.email.toLowerCase() : BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+      );
+    } else {
+      setTossScorerEmail(userEmailLower);
+    }
   };
 
   const handleConfirmStartLive = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin || !tossFixture) return;
+    if ((!isAdmin && !canScorer) || !tossFixture) return;
+    setTossError(null);
 
-    const chosenEmail = tossScorerEmail.trim().toLowerCase();
-    const isSelfAdmin = chosenEmail === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    const chosenEmail = isAdmin ? tossScorerEmail.trim().toLowerCase() : userEmailLower;
+    const isSelfAdmin = isAdmin && chosenEmail === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
     if (!chosenEmail) {
-      showNotice('err', 'Please select a staff user (or Admin) to score this live match.');
+      const msg = 'Please select a staff user (or Admin) to score this live match.';
+      setTossError(msg);
+      showNotice('err', msg);
       return;
     }
     if (!isSelfAdmin) {
       const busyMatch = busyScorerMap.get(chosenEmail);
       if (busyMatch) {
-        showNotice(
-          'err',
-          `This staff user is already scoring "${busyMatch.matchTitle}". Each staff user can be assigned to one live match at a time.`
-        );
+        const msg = isAdmin
+          ? `This staff user is already scoring "${busyMatch.matchTitle}". Each staff user can be assigned to one live match at a time.`
+          : `You are already assigned to live match "${busyMatch.matchTitle}". Complete it first before starting another match.`;
+        setTossError(msg);
+        showNotice('err', msg);
         return;
       }
     }
     const chosenStaff = eligibleStaffScorers.find((u) => u.email.toLowerCase() === chosenEmail);
     const assignedScorerName = isSelfAdmin
       ? 'Admin'
-      : chosenStaff?.displayName || chosenEmail;
+      : isAdmin
+        ? chosenStaff?.displayName || chosenEmail
+        : appUser?.displayName || user?.displayName || chosenEmail;
 
     if (
       tossStriker.trim() &&
       tossNonStriker.trim() &&
       tossStriker.trim().toLowerCase() === tossNonStriker.trim().toLowerCase()
     ) {
-      showNotice('err', 'Opening Striker and Non-Striker must be two different players.');
+      const msg = 'Opening Striker and Non-Striker must be two different players.';
+      setTossError(msg);
+      showNotice('err', msg);
       return;
     }
 
@@ -1029,6 +1043,7 @@ export function TeamManagerDrawer({
         assignedScorerName,
       });
       setSelectedScorerMatchId(tossFixture.id);
+      setTossError(null);
       setTossFixture(null);
       setTab('scorer');
       showNotice(
@@ -1036,7 +1051,9 @@ export function TeamManagerDrawer({
         `${tossFixture.teamAName} vs ${tossFixture.teamBName} is now LIVE! Assigned scorer: ${assignedScorerName}.`
       );
     } catch (err) {
-      showNotice('err', err instanceof Error ? err.message : 'Failed to start match.');
+      const msg = err instanceof Error ? err.message : 'Failed to start match.';
+      setTossError(msg);
+      showNotice('err', msg);
     } finally {
       setBusy(false);
     }
@@ -3015,7 +3032,7 @@ export function TeamManagerDrawer({
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {m.status === 'upcoming' && isAdmin && (
+                          {m.status === 'upcoming' && (isAdmin || canScorer) && (
                             <button
                               type="button"
                               disabled={busy}
@@ -4273,45 +4290,71 @@ export function TeamManagerDrawer({
             </div>
 
             <div className="space-y-1.5 pt-2 border-t border-[#EDF1EE]">
-              <label className="block text-xs font-medium text-[#141E1A] space-y-1">
-                <span>Assign Staff Scorer (1 staff = 1 live match)</span>
-                <select
-                  value={tossScorerEmail}
-                  onChange={(e) => setTossScorerEmail(e.target.value)}
-                  className="w-full min-h-[40px] px-2.5 py-2 text-sm bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
-                >
-                  {eligibleStaffScorers.map((u) => {
-                    const emailKey = u.email.toLowerCase();
-                    const busyWith = busyScorerMap.get(emailKey);
-                    return (
-                      <option key={emailKey} value={emailKey} disabled={Boolean(busyWith)}>
-                        {u.displayName} ({emailKey})
-                        {busyWith ? ` — Busy: ${busyWith.matchTitle}` : ''}
-                      </option>
-                    );
-                  })}
-                  <option value={BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()}>
-                    Admin (Self-score: {BOOTSTRAPPED_ADMIN_EMAIL})
-                  </option>
-                </select>
-              </label>
+              {isAdmin ? (
+                <label className="block text-xs font-medium text-[#141E1A] space-y-1">
+                  <span>Assign Staff Scorer (1 staff = 1 live match)</span>
+                  <select
+                    value={tossScorerEmail}
+                    onChange={(e) => setTossScorerEmail(e.target.value)}
+                    className="w-full min-h-[40px] px-2.5 py-2 text-sm bg-white border border-[#DCE3DE] rounded-md text-[#141E1A]"
+                  >
+                    {eligibleStaffScorers.map((u) => {
+                      const emailKey = u.email.toLowerCase();
+                      const busyWith = busyScorerMap.get(emailKey);
+                      return (
+                        <option key={emailKey} value={emailKey} disabled={Boolean(busyWith)}>
+                          {u.displayName} ({emailKey})
+                          {busyWith ? ` — Busy: ${busyWith.matchTitle}` : ''}
+                        </option>
+                      );
+                    })}
+                    <option value={BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()}>
+                      Admin (Self-score: {BOOTSTRAPPED_ADMIN_EMAIL})
+                    </option>
+                  </select>
+                </label>
+              ) : (
+                <div className="text-xs space-y-1">
+                  <p className="font-medium text-[#141E1A]">Assigned Scorer (1 staff = 1 live match)</p>
+                  <p className="px-2.5 py-2 rounded-md border border-[#DCE3DE] bg-[#F5F7F5] text-[#141E1A]">
+                    {appUser?.displayName || user?.displayName || userEmailLower} ({userEmailLower})
+                  </p>
+                  {busyScorerMap.has(userEmailLower) && (
+                    <p className="text-[11px] text-[#9E2A2B]">
+                      You are already scoring &ldquo;{busyScorerMap.get(userEmailLower)?.matchTitle}&rdquo;. Complete that match before starting another one.
+                    </p>
+                  )}
+                </div>
+              )}
               <p className="text-[11px] text-[#5B6B64]">
-                The selected staff user will be tightly locked to this match until it is completed.
+                The assigned scorer will be tightly locked to this match until it is completed.
               </p>
             </div>
+
+            {tossError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-md border border-[#E5B8B8] bg-[#FDF2F2] text-[#9E2A2B] text-xs break-all max-h-28 overflow-y-auto"
+              >
+                {tossError}
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setTossFixture(null)}
+                onClick={() => {
+                  setTossError(null);
+                  setTossFixture(null);
+                }}
                 className="px-3.5 py-2 text-xs font-medium border border-[#DCE3DE] rounded-md text-[#4B5B54] hover:text-[#141E1A] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || (!isAdmin && busyScorerMap.has(userEmailLower))}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#124E36] text-white rounded-md hover:bg-[#0D3C2A] disabled:opacity-50 cursor-pointer"
               >
                 <Radio className="w-3.5 h-3.5" aria-hidden="true" />

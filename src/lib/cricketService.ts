@@ -1858,55 +1858,144 @@ export async function activateMatchLive(
   const assignedScorerEmail = clip((opts?.assignedScorerEmail || '').toLowerCase(), 120);
   const assignedScorerName = clip(opts?.assignedScorerName || '', FIELD_LIMITS.NAME_MAX);
 
-  try {
+  const matchPayload = buildMatchPayload(
+    {
+      ...fixture,
+      status: 'live',
+      tossSummary,
+      assignedScorerEmail,
+      assignedScorerName,
+    },
+    uid
+  );
+  const livePayload = buildLiveScorePayload(
+    {
+      ...DEFAULT_LIVE_SCORE,
+      activeMatchId: fixture.id,
+      matchTitle: `${fixture.teamAName} vs ${fixture.teamBName}`,
+      series: fixture.series,
+      format: fixture.format,
+      venue: fixture.venue,
+      status: 'live',
+      tossSummary,
+      statusNote: `${tossSummary} · ${battingTeam} batting first`,
+      battingTeam,
+      battingShort,
+      bowlingTeam,
+      bowlingShort,
+      oversLimit: fixture.overs,
+      strikerName,
+      nonStrikerName,
+      bowlerName,
+      assignedScorerEmail,
+      assignedScorerName,
+      lastCommentary: `Match started! ${tossSummary}. Openers: ${strikerName} & ${nonStrikerName}. First over by ${bowlerName}.`,
+      commentaryLog: [
+        `0.0 — Match started: ${fixture.teamAName} vs ${fixture.teamBName} (${fixture.format}, ${fixture.overs} ov). ${tossSummary}.`,
+      ],
+    },
+    uid
+  );
+
+  const commitActivate = async () => {
     const batch = writeBatch(db);
-    batch.set(
-      doc(db, 'matches', fixture.id),
-      buildMatchPayload(
-        {
-          ...fixture,
-          status: 'live',
-          tossSummary,
-          assignedScorerEmail,
-          assignedScorerName,
-        },
-        uid
-      )
-    );
-    batch.set(
-      doc(db, 'liveScore', docId),
-      buildLiveScorePayload(
-        {
-          ...DEFAULT_LIVE_SCORE,
-          activeMatchId: fixture.id,
-          matchTitle: `${fixture.teamAName} vs ${fixture.teamBName}`,
-          series: fixture.series,
-          format: fixture.format,
-          venue: fixture.venue,
-          status: 'live',
-          tossSummary,
-          statusNote: `${tossSummary} · ${battingTeam} batting first`,
-          battingTeam,
-          battingShort,
-          bowlingTeam,
-          bowlingShort,
-          oversLimit: fixture.overs,
-          strikerName,
-          nonStrikerName,
-          bowlerName,
-          assignedScorerEmail,
-          assignedScorerName,
-          lastCommentary: `Match started! ${tossSummary}. Openers: ${strikerName} & ${nonStrikerName}. First over by ${bowlerName}.`,
-          commentaryLog: [
-            `0.0 — Match started: ${fixture.teamAName} vs ${fixture.teamBName} (${fixture.format}, ${fixture.overs} ov). ${tossSummary}.`,
-          ],
-        },
-        uid
-      )
-    );
+    batch.set(doc(db, 'matches', fixture.id), matchPayload);
+    batch.set(doc(db, 'liveScore', docId), livePayload);
     await batch.commit();
+  };
+
+  try {
+    try {
+      await commitActivate();
+    } catch (innerErr) {
+      if (isPermissionDeniedError(innerErr) && auth.currentUser) {
+        await auth.currentUser.getIdToken(true);
+        await commitActivate();
+      } else {
+        throw innerErr;
+      }
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `live-activate/${fixture.id}`);
+    let diag = '';
+    try {
+      const u = auth.currentUser;
+      const tokenRes = u ? await u.getIdTokenResult() : null;
+      const tokenEmail = String(tokenRes?.claims?.email ?? '');
+      const tokenVerified = Boolean(tokenRes?.claims?.email_verified);
+      const issues: string[] = [];
+      if (!isValidFirestoreId(fixture.id)) issues.push(`badFixId:${fixture.id}`);
+      if (!isValidFirestoreId(docId)) issues.push(`badLiveId:${docId}`);
+      const chkStr = (label: string, v: unknown, min: number, max: number) => {
+        if (typeof v !== 'string' || v.length < min || v.length > max) {
+          issues.push(`${label}:${typeof v}(${typeof v === 'string' ? v.length : String(v)})`);
+        }
+      };
+      const chkNum = (label: string, v: unknown, min: number, max: number) => {
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
+          issues.push(`${label}:${String(v)}`);
+        }
+      };
+      chkStr('m.teamAId', matchPayload.teamAId, 0, 128);
+      chkStr('m.teamAName', matchPayload.teamAName, 2, 80);
+      chkStr('m.teamAShort', matchPayload.teamAShort, 2, 6);
+      chkStr('m.teamBId', matchPayload.teamBId, 0, 128);
+      chkStr('m.teamBName', matchPayload.teamBName, 2, 80);
+      chkStr('m.teamBShort', matchPayload.teamBShort, 2, 6);
+      chkNum('m.overs', matchPayload.overs, 1, 90);
+      chkStr('m.date', matchPayload.date, 2, 40);
+      chkStr('m.time', matchPayload.time, 2, 20);
+      chkStr('m.venue', matchPayload.venue, 2, 120);
+      chkStr('m.series', matchPayload.series, 2, 80);
+      chkStr('m.teamAScore', matchPayload.teamAScore, 0, 30);
+      chkStr('m.teamBScore', matchPayload.teamBScore, 0, 30);
+      chkStr('m.resultSummary', matchPayload.resultSummary, 0, 200);
+      chkStr('m.tossSummary', matchPayload.tossSummary, 0, 160);
+      chkStr('m.playerOfMatch', matchPayload.playerOfMatch, 0, 80);
+      chkStr('m.scorerEmail', matchPayload.assignedScorerEmail, 0, 120);
+      chkStr('m.scorerName', matchPayload.assignedScorerName, 0, 80);
+      chkNum('m.sortOrder', matchPayload.sortOrder, 0, 10000);
+      chkStr('l.activeMatchId', livePayload.activeMatchId, 0, 128);
+      chkStr('l.matchTitle', livePayload.matchTitle, 2, 100);
+      chkStr('l.series', livePayload.series, 2, 80);
+      chkStr('l.venue', livePayload.venue, 2, 120);
+      chkStr('l.statusNote', livePayload.statusNote, 0, 180);
+      chkStr('l.tossSummary', livePayload.tossSummary, 0, 160);
+      chkStr('l.scorerEmail', livePayload.assignedScorerEmail, 0, 120);
+      chkStr('l.scorerName', livePayload.assignedScorerName, 0, 80);
+      chkStr('l.battingTeam', livePayload.battingTeam, 2, 50);
+      chkStr('l.bowlingTeam', livePayload.bowlingTeam, 2, 50);
+      chkStr('l.battingShort', livePayload.battingShort, 2, 6);
+      chkStr('l.bowlingShort', livePayload.bowlingShort, 2, 6);
+      chkNum('l.oversLimit', livePayload.oversLimit, 1, 90);
+      chkStr('l.strikerName', livePayload.strikerName, 0, 80);
+      chkStr('l.nonStrikerName', livePayload.nonStrikerName, 0, 80);
+      chkStr('l.bowlerName', livePayload.bowlerName, 0, 80);
+      chkStr('l.lastCommentary', livePayload.lastCommentary, 0, 240);
+      if (u && matchPayload.updatedBy !== u.uid) issues.push('m.uidMismatch');
+      if (u && livePayload.updatedBy !== u.uid) issues.push('l.uidMismatch');
+      let fixState = 'err';
+      let liveState = 'err';
+      try {
+        const fs = await getDoc(doc(db, 'matches', fixture.id));
+        fixState = fs.exists() ? `yes(${String(fs.data().status ?? '')})` : 'no';
+      } catch {
+        // Ignore diagnostic read failure
+      }
+      try {
+        const ls = await getDoc(doc(db, 'liveScore', docId));
+        liveState = ls.exists() ? `yes(${String(ls.data().status ?? '')})` : 'no';
+      } catch {
+        // Ignore diagnostic read failure
+      }
+      const errCode =
+        error && typeof error === 'object' && 'code' in error
+          ? String((error as { code: unknown }).code)
+          : '';
+      diag = `|diag:code=${errCode},tok=${tokenEmail}(v=${tokenVerified}),fix=${fixState},live=${liveState},assign=${assignedScorerEmail},mK=${Object.keys(matchPayload).length},lK=${Object.keys(livePayload).length},issues=${issues.length ? issues.join(';') : 'none'}`;
+    } catch {
+      diag = '|diag:err';
+    }
+    handleFirestoreError(error, OperationType.WRITE, `live-activate/${fixture.id}${diag}`);
   }
 }
 
